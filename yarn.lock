@@ -3995,7 +3995,7 @@ expo-crypto@~58.0.8:
   resolved "https://registry.yarnpkg.com/expo-crypto/-/expo-crypto-58.0.8.tgz#2545c08169cc60d954ad83c7d659a624666e818a"
   integrity sha512-yMSiMlallOweQ28oQ3BqJf6I/4ZoBggFNRg+PfjG1NbQWBWzGKmkPPUrd3yT0oPW4P+AYppg+Mw6xoAYddLUKA==
 
-expo-file-system@~58.0.13, expo-file-system@~58.0.14:
+expo-file-system@~58.0.14:
   version "58.0.14"
   resolved "https://registry.yarnpkg.com/expo-file-system/-/expo-file-system-58.0.14.tgz#87cd00ee9300531b2537b90debd124b8e781562b"
   integrity sha512-VK67RQPDmWRHGbvpmPY5MeA1Ulw1LiyKs4KIN8na/q7SlkxYuPPR8biWsyX1S1/8XAHm6y2txUnYjCKh9l93lQ==
@@ -5209,10 +5209,10 @@ jest-environment-node@^29.7.0:
     jest-mock "^29.7.0"
     jest-util "^29.7.0"
 
-jest-expo@~58.0.15:
-  version "58.0.15"
-  resolved "https://registry.npmjs.org/jest-expo/-/jest-expo-58.0.15.tgz#e636b24ef042bec25feb367c1b32f832df022740"
-  integrity sha512-3m7JlS6Lmay8FfhTFGitmSjktO5uIgerxRidxv223MRauZnJjfxbKzK8A/ATot8Y+1Ac9qZY518+O7RQ2Xe58Q==
+jest-expo@~58.0.16:
+  version "58.0.16"
+  resolved "https://registry.yarnpkg.com/jest-expo/-/jest-expo-58.0.16.tgz#aa0f804785d31ac21fc21a356a17f0e9226ca4a5"
+  integrity sha512-nQ/088pLZg0NQ2zm07r1h94jZ4bu62gOVWY41xrQ8ChTgrwqYBgBnKcNr41n0HZcZiON4ggkM9r8rEQiYn3yuA==
   dependencies:
     "@jest/create-cache-key-function" "^30.0.0"
     "@jest/globals" "^30.0.0"
