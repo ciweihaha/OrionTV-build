@@ -1,7 +1,7 @@
 // Regression: an older fallback request must not clear a newer video's loading state.
 import usePlayerStore from "../playerStore";
 
-const fallbackResult = {
+const mockFallbackResult = {
   source: "fallback",
   source_name: "fallback",
   episodes: ["fallback-episode"],
@@ -55,7 +55,7 @@ describe("playerStore stale fallback isolation", () => {
       init: jest.fn(),
       setDetail: jest.fn(),
       markSourceAsFailed: jest.fn(),
-      getNextAvailableSource: jest.fn(() => fallbackResult),
+      getNextAvailableSource: jest.fn(() => mockFallbackResult),
     };
     usePlayerStore.setState({
       videoPlayer: null,
