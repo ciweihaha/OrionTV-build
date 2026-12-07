@@ -695,7 +695,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         text2: "所有播放源都不可用，请稍后重试" 
       });
       set({ isLoading: false });
-      handlingErrorUrl = null;
+      if (handlingErrorUrl === handlingKey) handlingErrorUrl = null;
       return;
     }
     
@@ -725,7 +725,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       const currentUrlAfterAwait = selectCurrentEpisode(get())?.url;
       if (currentUrlAfterAwait && currentUrlAfterAwait !== failedUrl) {
         logger.info(`[VIDEO_ERROR] Episode changed during fallback (now ${currentUrlAfterAwait.substring(0, 100)}), ignoring`);
-        handlingErrorUrl = null;
+        if (handlingErrorUrl === handlingKey) handlingErrorUrl = null;
         return;
       }
 
