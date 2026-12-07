@@ -3989,7 +3989,7 @@ expo-crypto@~58.0.9:
   resolved "https://registry.yarnpkg.com/expo-crypto/-/expo-crypto-58.0.9.tgz#09ed18ddd372c99d58fdf87b2275e247241b6b32"
   integrity sha512-+3IFQfHZKpGBxdtKQuCGB24HfnL7ZPq1HAVTjlO5LXwu+cqt4dvgRIDrCs07HPMj+a+ZRQnVrKDbXoo1Yq+PxQ==
 
-expo-file-system@~58.0.14, expo-file-system@~58.0.15:
+expo-file-system@~58.0.15:
   version "58.0.15"
   resolved "https://registry.yarnpkg.com/expo-file-system/-/expo-file-system-58.0.15.tgz#a793eb08f6d493b13c08d5dcd16bab15e330a37b"
   integrity sha512-Mu+JF5xV7NovtTHpQSA59felqhODUDI5BvzsS3KK1Kj3W/kZw3LHrXCB9NuhqnzUWyhIFminifrtQlSDQiMyIA==
@@ -5838,10 +5838,10 @@ lru-cache@^5.1.1:
   dependencies:
     yallist "^3.0.2"
 
-lucide-react-native@^1.82.0:
-  version "1.82.0"
-  resolved "https://registry.yarnpkg.com/lucide-react-native/-/lucide-react-native-1.82.0.tgz#44786d7aee5301683ca4696b20e4d131d4a0debc"
-  integrity sha512-hbgyVU/nhPpIM5PGfeH5K3n6xMFBjnXHK8TKbiP80EZYhk9lS8ux3TfDGMfb2JQ+iXvyViEWZ1cRORvTteGqQw==
+lucide-react-native@^1.87.0:
+  version "1.87.0"
+  resolved "https://registry.yarnpkg.com/lucide-react-native/-/lucide-react-native-1.87.0.tgz#e45f81f5c87e98235a4cd0f9a996f6141792f3ed"
+  integrity sha512-b9zFehby7RfE41flhsv1ButhrfXKv+gm0faFO24BvyyKsBNxpzbq4sPqmzqfBhdV2ge34Mi5HdolAB3tmcpAzw==
 
 make-dir@^4.0.0:
   version "4.0.0"
