@@ -3989,7 +3989,7 @@ expo-crypto@~58.0.9:
   resolved "https://registry.yarnpkg.com/expo-crypto/-/expo-crypto-58.0.9.tgz#09ed18ddd372c99d58fdf87b2275e247241b6b32"
   integrity sha512-+3IFQfHZKpGBxdtKQuCGB24HfnL7ZPq1HAVTjlO5LXwu+cqt4dvgRIDrCs07HPMj+a+ZRQnVrKDbXoo1Yq+PxQ==
 
-expo-file-system@~58.0.14, expo-file-system@~58.0.15:
+expo-file-system@~58.0.15:
   version "58.0.15"
   resolved "https://registry.yarnpkg.com/expo-file-system/-/expo-file-system-58.0.15.tgz#a793eb08f6d493b13c08d5dcd16bab15e330a37b"
   integrity sha512-Mu+JF5xV7NovtTHpQSA59felqhODUDI5BvzsS3KK1Kj3W/kZw3LHrXCB9NuhqnzUWyhIFminifrtQlSDQiMyIA==
@@ -6791,10 +6791,10 @@ react-native-safe-area-context@~5.11.1:
     react-freeze "^1.0.0"
     warn-once "^0.1.0"
 
-react-native-svg@^15.16.1:
-  version "15.16.1"
-  resolved "https://registry.npmjs.org/react-native-svg/-/react-native-svg-15.16.1.tgz#3acdda77248c48103c3988ea639daeda6750c3d5"
-  integrity sha512-Y4hCfg0o9ovGJYnNIySph5xWGqzawhW7MB2AjMUTpqJkrtPAx5XCeSk+jRMux2hanUvi9KvdVf2aZu0OFWtjgw==
+react-native-svg@^15.16.2:
+  version "15.16.2"
+  resolved "https://registry.yarnpkg.com/react-native-svg/-/react-native-svg-15.16.2.tgz#ec531bdd8873162e8d109cf47b5ae14c17509035"
+  integrity sha512-rmTypF/Sdmy71MUUdKLgwSe2YgjWHbSLmM1+r1/QY24zpwVI5NMrbljs27zmXyy+tYAMtq6VnUuNwmnjNF71Tw==
   dependencies:
     css-select "^5.1.0"
     css-tree "^1.1.3"
