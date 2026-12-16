@@ -173,7 +173,7 @@ export default function LiveScreen() {
   const [reloadSeq, setReloadSeq] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [isPanelVisible, setIsPanelVisible] = useState(false);
-  /** 节目单数据（天光云影同款来源 ysp.ciweihaha.win/epg.xml） */
+  /** 节目单数据（天光云影同款来源 ysp.ciweihaha.dpdns.org/epg.xml） */
   const [epg, setEpg] = useState<EpgData | null>(null);
   /** 节目单弹窗打开的频道（null = 关闭） */
   const [epgDialogChannel, setEpgDialogChannel] = useState<Channel | null>(null);

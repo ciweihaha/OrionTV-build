@@ -46,7 +46,7 @@ describe("内置默认直播源 DEFAULT_M3U_URL", () => {
   });
 
   it("默认地址就是用户给的直播 M3U", () => {
-    expect(DEFAULT_M3U_URL).toBe("https://live.ciweihaha.win/live.m3u");
+    expect(DEFAULT_M3U_URL).toBe("https://live.ciweihaha.dpdns.org/live.m3u");
   });
 
   it("新装（无已存设置）时 m3uUrl 就是默认地址", async () => {
@@ -85,7 +85,7 @@ describe("内置默认点播配置 DEFAULT_VOD_CONFIG_URL", () => {
   });
 
   it("默认点播配置就是用户核对过的 vod.json", () => {
-    expect(DEFAULT_VOD_CONFIG_URL).toBe("https://live.ciweihaha.win/vod.json");
+    expect(DEFAULT_VOD_CONFIG_URL).toBe("https://live.ciweihaha.dpdns.org/vod.json");
   });
 
   it("新装（无已存设置）时 apiBaseUrl 就是默认点播配置", async () => {
@@ -100,9 +100,44 @@ describe("内置默认点播配置 DEFAULT_VOD_CONFIG_URL", () => {
   });
 
   it("用户填过的 MoonTV 地址不受影响", async () => {
-    const custom = "https://movie.ciweihaha.win";
+    const custom = "https://movie.ciweihaha.dpdns.org";
     mockStore.set(SETTINGS_KEY, JSON.stringify({ apiBaseUrl: custom, m3uUrl: "" }));
     const settings = await SettingsManager.get();
     expect(settings.apiBaseUrl).toBe(custom);
+  });
+});
+
+// 旧域名迁移（2026-12-16）：ciweihaha.win 已放弃，老版本存进设置的
+// 非空旧域名地址读出时改写到 ciweihaha.dpdns.org；第三方地址不碰。
+describe("旧域名存量设置迁移", () => {
+  beforeEach(() => {
+    mockStore.clear();
+    jest.clearAllMocks();
+  });
+
+  it("存的旧默认直播/点播地址读出时改到新域名", async () => {
+    mockStore.set(
+      SETTINGS_KEY,
+      JSON.stringify({
+        apiBaseUrl: "https://live.ciweihaha.win/vod.json",
+        m3uUrl: "https://live.ciweihaha.win/live.m3u",
+      }),
+    );
+    const settings = await SettingsManager.get();
+    expect(settings.m3uUrl).toBe("https://live.ciweihaha.dpdns.org/live.m3u");
+    expect(settings.apiBaseUrl).toBe("https://live.ciweihaha.dpdns.org/vod.json");
+  });
+
+  it("存的旧 MoonTV 地址改到新域名，第三方地址不动", async () => {
+    mockStore.set(
+      SETTINGS_KEY,
+      JSON.stringify({
+        apiBaseUrl: "https://movie.ciweihaha.win",
+        m3uUrl: "https://example.com/custom.m3u",
+      }),
+    );
+    const settings = await SettingsManager.get();
+    expect(settings.apiBaseUrl).toBe("https://movie.ciweihaha.dpdns.org/");
+    expect(settings.m3uUrl).toBe("https://example.com/custom.m3u");
   });
 });

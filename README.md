@@ -114,7 +114,7 @@ OrionTV 仅作为视频搜索工具，不存储、上传或分发任何视频内
 
 ## 📦 当前版本
 
-- 当前版本：1.6.8
-- 安装链接（带版本号参数，避开直链 4 小时缓存）：`https://dl.ciweihaha.win/orionTV.1.6.8.apk?v=1.6.8`
-- 电视端“检查更新”走 GitHub，不受直链缓存影响。
+- 当前版本：1.7.14
+- 安装链接（GitHub Release）：`https://github.com/ciweihaha/OrionTV-build/releases/download/v1.7.14/orionTV.1.7.14.apk`
+- 电视端“检查更新”走版本接口，下载走 GitHub Release。
 - 版本历史见 [CHANGELOG.md](./CHANGELOG.md)。

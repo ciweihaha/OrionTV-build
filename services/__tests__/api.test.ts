@@ -430,7 +430,7 @@ describe("API.getAggCategory 地区 / 年代筛选", () => {
     await api.getAggCategory(1, 1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const url = fetchMock.mock.calls[0][0] as string;
-    expect(url).toBe("https://ysp.ciweihaha.win/agg?ac=videolist&t=1&pg=1");
+    expect(url).toBe("https://ysp.ciweihaha.dpdns.org/agg?ac=videolist&t=1&pg=1");
   });
 
   it("传 area 时 URL 带编码后的 area 参数", async () => {
@@ -461,7 +461,7 @@ describe("API.getAggCategory 地区 / 年代筛选", () => {
     fetchMock.mockResolvedValue(aggOk());
     await api.getAggCategory(1, 1, {});
     const url = fetchMock.mock.calls[0][0] as string;
-    expect(url).toBe("https://ysp.ciweihaha.win/agg?ac=videolist&t=1&pg=1");
+    expect(url).toBe("https://ysp.ciweihaha.dpdns.org/agg?ac=videolist&t=1&pg=1");
   });
 
   it("传 lang / order 时 URL 带这两个参数（服务端可靠支持）", async () => {
@@ -477,7 +477,7 @@ describe("API.getAggCategory 地区 / 年代筛选", () => {
     await api.getAggCategory(1, 1, { area: "日本", year: "2024", lang: "日语", order: "最新" });
     const url = fetchMock.mock.calls[0][0] as string;
     expect(url).toBe(
-      "https://ysp.ciweihaha.win/agg?ac=videolist&t=1&pg=1" +
+      "https://ysp.ciweihaha.dpdns.org/agg?ac=videolist&t=1&pg=1" +
         `&area=${encodeURIComponent("日本")}&year=2024` +
         `&lang=${encodeURIComponent("日语")}&order=${encodeURIComponent("最新")}`,
     );

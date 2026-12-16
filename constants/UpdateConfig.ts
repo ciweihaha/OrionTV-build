@@ -8,16 +8,19 @@ export const UPDATE_CONFIG = {
   // 更新检查URL（2026-10-28：改用自有 Cloudflare 域名，国内电视可直连；
   // 接口自身返回 no-cache，不再用 ?t= 时间戳绕缓存）
   GITHUB_RAW_URL:
-    `https://ysp.ciweihaha.win/agg?ac=oriontv-version`,
+    `https://ysp.ciweihaha.dpdns.org/agg?ac=oriontv-version`,
 
   // 获取平台特定的下载URL
   // 版本号先校验格式再拼 URL（L5）：版本号来自版本检查的服务端响应，
   // 未校验就插值可能拼出畸形地址；格式为语义化版本，可带 -beta/-rc 等后缀。
+  // 2026-12-16：旧域名放弃后 dl 子域直链 404，下载改走 GitHub Release
+  // 附件（build-apk.yml 发版时上传 orionTV.<版本>.apk 与同名 .sha256，
+  // updateService 在下载地址后拼 .sha256 校验，格式正好对上）。
   getDownloadUrl(version: string): string {
     if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) {
       throw new Error(`Invalid version format: ${version}`);
     }
-    return `https://dl.ciweihaha.win/orionTV.${version}.apk`;
+    return `https://github.com/ciweihaha/OrionTV-build/releases/download/v${version}/orionTV.${version}.apk`;
   },
 
   // 是否显示更新日志

@@ -99,7 +99,7 @@ export function normalizeAggFilterGroups(filters: unknown, t: number): AggFilter
 }
 
 // agg 地址固定，不放进用户可改的设置项，避免误改后分类加载失败。
-const AGG_BASE_URL = "https://ysp.ciweihaha.win/agg";
+const AGG_BASE_URL = "https://ysp.ciweihaha.dpdns.org/agg";
 
 // getImageSource 的 URL 记忆缓存：海报 URL 总量不大，500 条上限防无界增长
 const IMAGE_SOURCE_CACHE_MAX = 500;

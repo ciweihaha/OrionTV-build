@@ -4,6 +4,7 @@ import { api, PlayRecord as ApiPlayRecord, Favorite as ApiFavorite } from "./api
 import { storageConfig } from "./storageConfig";
 import { Logger } from '@/utils/Logger';
 import { DEFAULT_VOD_CONFIG_URL } from '@/utils/vodConfig';
+import { migrateLegacyDomainUrl } from '@/utils/legacyDomain';
 import { utf8ByteLength } from '../utils/utf8ByteLength';
 import type { EpgData } from "./epg";
 
@@ -25,7 +26,7 @@ const STORAGE_KEYS = {
 
 /** 内置默认直播源：打开直播直接可用，不用用户手动填 M3U 地址。
  * 用户在设置里改成别的地址后以他的为准；只有空白（未填/清空）时才回落到这里。 */
-export const DEFAULT_M3U_URL = "https://live.ciweihaha.win/live.m3u";
+export const DEFAULT_M3U_URL = "https://live.ciweihaha.dpdns.org/live.m3u";
 
 /** 内置默认点播配置（vod.json）：新装默认就填它，首页不用配服务器直接出内容。
  * 详见 utils/vodConfig.ts（这里重导出，调用方沿用 storage 的导出习惯）。 */
@@ -633,7 +634,13 @@ export class LiveChannelPrefsManager {
   static async getLastChannel(): Promise<LiveLastChannel | null> {
     try {
       const data = await AsyncStorage.getItem(STORAGE_KEYS.LIVE_LAST_CHANNEL);
-      return data ? JSON.parse(data) : null;
+      if (!data) return null;
+      const parsed = JSON.parse(data) as LiveLastChannel;
+      // 旧域名迁移：存量上次频道地址可能是旧域名，读出时改写（同设置）
+      if (parsed && typeof parsed.url === "string") {
+        parsed.url = migrateLegacyDomainUrl(parsed.url);
+      }
+      return parsed;
     } catch (error) {
       logger.info("Failed to get last live channel:", error);
       return null;
@@ -652,7 +659,18 @@ export class LiveChannelPrefsManager {
   static async getFavChannels(): Promise<LiveLastChannel[]> {
     try {
       const data = await AsyncStorage.getItem(STORAGE_KEYS.LIVE_FAV_CHANNELS);
-      return data ? JSON.parse(data) : [];
+      if (!data) return [];
+      const parsed = JSON.parse(data) as LiveLastChannel[];
+      // 旧域名迁移：收藏频道地址读出时改写，与新 m3u 里的地址对齐，
+      // 否则收藏行高亮/取消收藏按 url 比对会对不上（同设置迁移）。
+      if (Array.isArray(parsed)) {
+        for (const fav of parsed) {
+          if (fav && typeof fav.url === "string") {
+            fav.url = migrateLegacyDomainUrl(fav.url);
+          }
+        }
+      }
+      return parsed;
     } catch (error) {
       logger.info("Failed to get favorite live channels:", error);
       return [];
@@ -713,6 +731,15 @@ export class SettingsManager {
       // （与上面 m3uUrl 同款逻辑）；用户填过的非空地址不受影响。
       if (!merged.apiBaseUrl || !merged.apiBaseUrl.trim()) {
         merged.apiBaseUrl = DEFAULT_VOD_CONFIG_URL;
+      }
+      // 旧域名迁移（2026-12-16）：老版本存进设置的默认地址是非空的旧
+      // 域名（ciweihaha.win 已放弃），读出时改写到新域名，否则存量
+      // 机器升级后直播/点播仍打死地址；第三方地址不碰（见 legacyDomain）。
+      if (typeof merged.m3uUrl === "string") {
+        merged.m3uUrl = migrateLegacyDomainUrl(merged.m3uUrl);
+      }
+      if (typeof merged.apiBaseUrl === "string") {
+        merged.apiBaseUrl = migrateLegacyDomainUrl(merged.apiBaseUrl);
       }
       // videoSource 深合并：已存的部分 videoSource（如旧版本缺 sources）不能
       // 整体覆盖默认值，否则 detailStore 访问 videoSource.sources[r.key] 抛 TypeError

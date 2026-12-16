@@ -9,7 +9,7 @@ const logger = Logger.withTag('EPG');
  * 都是 ysp-ticket Worker 每天早上抓取合并的 XMLTV。频道 id 与直播源
  * live.m3u 的 tvg-id 是同一套（55 个台全部对得上）。
  */
-export const DEFAULT_EPG_URL = 'https://ysp.ciweihaha.win/epg.xml';
+export const DEFAULT_EPG_URL = 'https://ysp.ciweihaha.dpdns.org/epg.xml';
 
 export interface EpgProgramme {
   title: string;
