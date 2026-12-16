@@ -7055,10 +7055,10 @@ react-native-safe-area-context@~5.11.1:
     react-freeze "^1.0.0"
     warn-once "^0.1.0"
 
-react-native-svg@^15.16.1:
-  version "15.16.1"
-  resolved "https://registry.npmjs.org/react-native-svg/-/react-native-svg-15.16.1.tgz#3acdda77248c48103c3988ea639daeda6750c3d5"
-  integrity sha512-Y4hCfg0o9ovGJYnNIySph5xWGqzawhW7MB2AjMUTpqJkrtPAx5XCeSk+jRMux2hanUvi9KvdVf2aZu0OFWtjgw==
+react-native-svg@^15.16.2:
+  version "15.16.2"
+  resolved "https://registry.yarnpkg.com/react-native-svg/-/react-native-svg-15.16.2.tgz#ec531bdd8873162e8d109cf47b5ae14c17509035"
+  integrity sha512-rmTypF/Sdmy71MUUdKLgwSe2YgjWHbSLmM1+r1/QY24zpwVI5NMrbljs27zmXyy+tYAMtq6VnUuNwmnjNF71Tw==
   dependencies:
     css-select "^5.1.0"
     css-tree "^1.1.3"
