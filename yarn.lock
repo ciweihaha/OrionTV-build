@@ -7033,10 +7033,10 @@ react-native-keyboard-aware-scroll-view@^0.9.5:
     prop-types "^15.6.2"
     react-native-iphone-x-helper "^1.0.3"
 
-react-native-qrcode-svg@^6.3.56:
-  version "6.3.56"
-  resolved "https://registry.yarnpkg.com/react-native-qrcode-svg/-/react-native-qrcode-svg-6.3.56.tgz#9e01a8f6e0f47af0b293cbc011627aa2a08969f5"
-  integrity sha512-5SZo4HrL7qGYgyzd8d9ieqZe1XyUPiaMHkIicyDEWOMy3YrCd2oPoOUgBfM4+jPwxOO8osaIFdF1Zc+BcJ4uIQ==
+react-native-qrcode-svg@^6.3.59:
+  version "6.3.59"
+  resolved "https://registry.yarnpkg.com/react-native-qrcode-svg/-/react-native-qrcode-svg-6.3.59.tgz#1925b66e221e9c27a287c55e161f9fca669cdcf5"
+  integrity sha512-zTJhuY9T9N7BgdlldeqGBktsyuKi6C5FTPD1ZlLoQwTZo7r7GjyZX8DELPvTRf4hU4DlaUli1hpxyGNqZ/cVJQ==
   dependencies:
     prop-types "^15.8.0"
     qrcode "^1.5.4"
