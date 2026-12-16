@@ -979,10 +979,10 @@
   resolved "https://registry.npmjs.org/@expo/log-box-utils/-/log-box-utils-58.0.2.tgz#9c6ee08372765020c59723da19cf63295b478049"
   integrity sha512-My8Lwe9FU/yDwwzqwi5LN2rzzDcJqIAZKrD9f0XHZEKz/FQnWJYdt1rsV7+RwqMGeGq2XsxTCVT1ggTCOvumxw==
 
-"@expo/log-box@^58.0.15":
-  version "58.0.15"
-  resolved "https://registry.npmjs.org/@expo/log-box/-/log-box-58.0.15.tgz#27680687a3fd29f7ce807095f38634701c421b4b"
-  integrity sha512-IBpaJcTdJlSqmiEtyI9XDiNPSRUZNpeWdRbzE4ic6I4k17mpy0LxWJ4Mz2hB7B48b9BrleUKFeZ+6VseglmvGQ==
+"@expo/log-box@^58.0.15", "@expo/log-box@^58.0.16":
+  version "58.0.16"
+  resolved "https://registry.yarnpkg.com/@expo/log-box/-/log-box-58.0.16.tgz#b5b6c04ec9f8795d6dee1b14c2d17f6a4be43a8d"
+  integrity sha512-4/0NuTxzegCMlvCCkueKGSeaYDCN044nmnV6ST7BlhH57DOAr6amCbBU6g5h0gU//qKF8SheuaXN6IPUR/sJBQ==
   dependencies:
     "@expo/dom-webview" "^58.0.2"
     "@expo/log-box-utils" "^58.0.2"
@@ -1033,12 +1033,12 @@
     invariant "^2.2.4"
     jest-worker "^29.7.0"
 
-"@expo/metro-runtime@^58.0.17":
-  version "58.0.17"
-  resolved "https://registry.npmjs.org/@expo/metro-runtime/-/metro-runtime-58.0.17.tgz#5550f4bbc0e4d139db780e0b791f2e59ecaa4595"
-  integrity sha512-onJvBi90uwLj69F1EaVPmPeds/ndxc2/vNc0Z5n8rqcMKToMyLxGaL3Be6yf7OVjPhGvoDj+LWQ/IcbpN1hnoA==
+"@expo/metro-runtime@^58.0.19":
+  version "58.0.19"
+  resolved "https://registry.yarnpkg.com/@expo/metro-runtime/-/metro-runtime-58.0.19.tgz#1e16ccbff20661ae7c3c63efc69339c2efe27e7a"
+  integrity sha512-79sGaqzMJMXGoMg0wMlv3VyE+6ZgTVgRr0mQyb/XvDuu1RsfAiQUqOV++RBdcu0bTQUO2J35/PA9fFWH3VBLbg==
   dependencies:
-    "@expo/log-box" "^58.0.15"
+    "@expo/log-box" "^58.0.16"
     anser "^1.4.9"
     pretty-format "^29.7.0"
     stacktrace-parser "^0.1.10"
@@ -2006,6 +2006,11 @@
   version "0.88.1"
   resolved "https://registry.npmjs.org/@react-native/normalize-colors/-/normalize-colors-0.88.1.tgz#9c91cefe19a675b59c90216c8f77bc991c135a7a"
   integrity sha512-2SAKiLyZRf+peBLkhhJWGY5vC26w1Uj9QBgUZvjAnOxjgeEKUGBE5riPS0R7+YoqSrRL0w8ucwZB4M+vvy9HMg==
+
+"@react-native/normalize-colors@0.88.2":
+  version "0.88.2"
+  resolved "https://registry.yarnpkg.com/@react-native/normalize-colors/-/normalize-colors-0.88.2.tgz#1eed501eebf49ebee0b4666297b22b7d14a65e2d"
+  integrity sha512-mNyPIowOVF69TtapUamISRBdvUd5KHMlUhRz72837XoZyQkL/XM6X/oa7lMlSth+WyMlztPEiQtmWOiDK0UtlQ==
 
 "@react-native/normalize-colors@^0.74.1":
   version "0.74.89"
@@ -4121,26 +4126,26 @@ expo-modules-macros@0.33.0:
     "@expo/modules-macros-win32-arm64" "0.33.0"
     "@expo/modules-macros-win32-x64" "0.33.0"
 
-expo-router@~58.0.33:
-  version "58.0.33"
-  resolved "https://registry.yarnpkg.com/expo-router/-/expo-router-58.0.33.tgz#7ce3aca5fe99f1e47fb7d9d25616d946a398924a"
-  integrity sha512-964hR/xwQgSyNq6BqM3QiiHR11uHmzbqB6eu3b055xRRIB6xIjD79L6yiUa3187hei4iDKfeMXJyToJ9TqEa+g==
+expo-router@~58.1.0:
+  version "58.1.0"
+  resolved "https://registry.yarnpkg.com/expo-router/-/expo-router-58.1.0.tgz#2caac0ddca21162e663497df73b0df2f38f984f5"
+  integrity sha512-OHWcxY3RcG8QoNa/SvLK4JNJ1oWN73HGVM9uDeB83/zQ6EsuiSOSBsqCkwsoL0iS8yKX8IwIrXN+QEzOtUn19w==
   dependencies:
-    "@expo/log-box" "^58.0.15"
-    "@expo/metro-runtime" "^58.0.17"
+    "@expo/log-box" "^58.0.16"
+    "@expo/metro-runtime" "^58.0.19"
     "@expo/schema-utils" "^58.0.3"
     "@radix-ui/react-slot" "^1.2.0"
     "@radix-ui/react-tabs" "^1.1.12"
-    "@react-native/normalize-colors" "0.88.1"
+    "@react-native/normalize-colors" "0.88.2"
     client-only "^0.0.1"
     expo-glass-effect "^58.0.6"
-    expo-server "^58.1.0"
-    expo-status-bar "^58.0.5"
+    expo-server "^58.1.1"
+    expo-status-bar "^58.0.6"
     nanoid "^3.3.18"
     react-fast-compare "^3.2.2"
     react-is "^19.1.0"
     react-native-drawer-layout "^4.2.12"
-    react-native-screens "^4.30.1 || ^5.0.0-beta.1"
+    react-native-screens "^4.30.1 || ^5.0.0-beta.2"
     server-only "^0.0.1"
     sf-symbols-typescript "^2.1.0"
     standard-navigation "^0.0.5"
@@ -4149,11 +4154,6 @@ expo-secure-store@~58.0.3:
   version "58.0.3"
   resolved "https://registry.yarnpkg.com/expo-secure-store/-/expo-secure-store-58.0.3.tgz#db03d96b6aa185c9775034bbd84cbf07d72b3deb"
   integrity sha512-RpubZfqJREEcwKbx3HFoWbtDd31t+yESMj7Ei5/mGQp5vViwUBzL4nUCZRLFyt+O690mT8We7dDtIUZeIk6LbQ==
-
-expo-server@^58.1.0:
-  version "58.1.0"
-  resolved "https://registry.yarnpkg.com/expo-server/-/expo-server-58.1.0.tgz#72da3e7c4f2ed5798a635a0534ad36e78ab77792"
-  integrity sha512-jo7I6uHnP5OQYKx3+7lbpdVVnOEwFj2ryDkQdauUQSwgh2HuMUkiFXWUIVe01ts6DLRoff5U0Tv+uNb3CMq/kw==
 
 expo-server@^58.1.1:
   version "58.1.1"
@@ -4169,10 +4169,10 @@ expo-splash-screen@~58.0.15:
     "@expo/image-utils" "^0.12.7"
     xml2js "0.6.0"
 
-expo-status-bar@^58.0.5, expo-status-bar@~58.0.5:
-  version "58.0.5"
-  resolved "https://registry.yarnpkg.com/expo-status-bar/-/expo-status-bar-58.0.5.tgz#7889c5b559a9855235bf23cd4bef317176b99559"
-  integrity sha512-Lq1h7QpNY2FY7+Dyrn15atrFZs1Yd4IfMfhwyyWb3TqWc+vwtYZH54W9VhhjqXtgitXe+RVAX7YZoCekjbLmug==
+expo-status-bar@^58.0.6, expo-status-bar@~58.0.5:
+  version "58.0.6"
+  resolved "https://registry.yarnpkg.com/expo-status-bar/-/expo-status-bar-58.0.6.tgz#120865dde6673c40fb95871f3e01590726a3074d"
+  integrity sha512-gIIWZtPJlLmVBpsEfNxVZ+w0K0vahcVUxtqEt+JyaZ62hONFljnNVf4OCGUPu6dEaR+Tur9/EkkfYf+Gwynuag==
 
 expo-video@~58.0.14:
   version "58.0.14"
@@ -7047,7 +7047,15 @@ react-native-safe-area-context@~5.11.1:
   resolved "https://registry.npmjs.org/react-native-safe-area-context/-/react-native-safe-area-context-5.11.1.tgz#f1b653eb454fd282dcd73339d6ced909e74de330"
   integrity sha512-yCltXXwhwp42vMqfhAsH5BWgAysbLNgwfn3PDwNpOn/CgwfM+eMWgScZIbHbMzJYNLi5bKJEOIUEG4RwKNiECA==
 
-"react-native-screens@^4.30.1 || ^5.0.0-beta.1", react-native-screens@~4.30.1:
+"react-native-screens@^4.30.1 || ^5.0.0-beta.2":
+  version "4.31.0"
+  resolved "https://registry.yarnpkg.com/react-native-screens/-/react-native-screens-4.31.0.tgz#a6291bfec91be769f0b1d55e19357e56ee743cef"
+  integrity sha512-PbTiP2fN+KTgTOYNnM1f+z2vmK7N67upknSDXw/gIwYynbGX70Ghe/gdFsu6ABuEfbwTAg87Pue5fd7vpLPLBw==
+  dependencies:
+    react-freeze "^1.0.0"
+    warn-once "^0.1.0"
+
+react-native-screens@~4.30.1:
   version "4.30.1"
   resolved "https://registry.npmjs.org/react-native-screens/-/react-native-screens-4.30.1.tgz#26b9d170175ce24c2c100cee6265658f642e39b7"
   integrity sha512-wLzZSQpvMx3FxIlDnb6raDJjsv2x45tFLGFz8RFUvxHzsKU9dWOkZYv9fy2siWtFf3eWGcRh66hL+o+dHhRJLQ==
