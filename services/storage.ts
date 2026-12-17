@@ -120,6 +120,35 @@ const enqueueApiToggle = <T>(task: () => Promise<T>): Promise<T> => {
   return run;
 };
 
+// 读出校验（第 6 轮）：本地 blob / 服务端返回都可能脏（旧版本写坏、
+// 服务端空值形态变化）。此前只在收藏频道/设置上做了类型校验，其余
+// getAll 原样返回：存成 "null"/"[]"/"\"x\"" 时调用方 Object.entries、
+// .filter、all[key]= 直接崩或写不进去（数组上挂 key，stringify 丢弃）。
+// 统一：非普通对象按空表，值非对象的条目剔除，条数按写侧上限封顶。
+const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+function sanitizeRecordMap<T extends object>(
+  value: unknown,
+  maxEntries: number,
+  // 超限保留策略：默认按插入序保留最新写入的尾部；带 save_time 的表
+  // 传 true 按 save_time 保留最新（与写侧淘汰口径一致）。
+  bySaveTime = false,
+): Record<string, T> {
+  if (!isPlainRecord(value)) return {};
+  const entries = Object.entries(value).filter(([, v]) => isPlainRecord(v)) as [string, T][];
+  if (entries.length <= maxEntries) return Object.fromEntries(entries);
+  const kept = bySaveTime
+    ? entries
+        .sort((a, b) => ((b[1] as { save_time?: number }).save_time || 0) - ((a[1] as { save_time?: number }).save_time || 0))
+        .slice(0, maxEntries)
+    : entries.slice(entries.length - maxEntries);
+  return Object.fromEntries(kept);
+}
+
+const MAX_FAVORITES = 1000;
+const MAX_SEARCH_HISTORY = 20;
+
 // --- PlayerSettingsManager (Uses AsyncStorage) ---
 /** 播放器个性化设置上限（仅用户自定义过片头/片尾/倍速的条目才会写入） */
 const MAX_PLAYER_SETTINGS = 200;
@@ -128,7 +157,7 @@ export class PlayerSettingsManager {
   static async getAll(): Promise<Record<string, PlayerSettings>> {
     try {
       const data = await AsyncStorage.getItem(STORAGE_KEYS.PLAYER_SETTINGS);
-      return data ? JSON.parse(data) : {};
+      return sanitizeRecordMap<PlayerSettings>(data ? JSON.parse(data) : {}, MAX_PLAYER_SETTINGS);
     } catch (error) {
       logger.info("Failed to get all player settings:", error);
       return {};
@@ -208,7 +237,7 @@ export class FavoriteManager {
     if (this.getStorageType() === "localstorage") {
       try {
         const data = await AsyncStorage.getItem(STORAGE_KEYS.FAVORITES);
-        return data ? JSON.parse(data) : {};
+        return sanitizeRecordMap<Favorite>(data ? JSON.parse(data) : {}, MAX_FAVORITES, true);
       } catch (error) {
         logger.info("Failed to get all local favorites:", error);
         return {};
@@ -217,7 +246,7 @@ export class FavoriteManager {
     // 服务端空收藏可能返回 null：直接返回会让调用方 Object.entries(null) 抛错，
     // 收藏页变错误态；空对象才是“无收藏”的正确表示。
     const data = await api.getFavorites();
-    return (data as Record<string, Favorite> | null) ?? {};
+    return sanitizeRecordMap<Favorite>(data, MAX_FAVORITES, true);
   }
 
   static async save(source: string, id: string, item: Favorite): Promise<void> {
@@ -311,7 +340,7 @@ export class PlayRecordManager {
   private static async getRawLocalRecords(): Promise<Record<string, PlayRecord>> {
     try {
       const data = await AsyncStorage.getItem(STORAGE_KEYS.PLAY_RECORDS);
-      return data ? JSON.parse(data) : {};
+      return sanitizeRecordMap<PlayRecord>(data ? JSON.parse(data) : {}, MAX_PLAY_RECORDS, true);
     } catch (error) {
       logger.info("Failed to get raw local play records:", error);
       return {};
@@ -340,7 +369,7 @@ export class PlayRecordManager {
     if (storageType === "localstorage") {
       try {
         const data = await AsyncStorage.getItem(STORAGE_KEYS.PLAY_RECORDS);
-        apiRecords = data ? JSON.parse(data) : {};
+        apiRecords = sanitizeRecordMap<PlayRecord>(data ? JSON.parse(data) : {}, MAX_PLAY_RECORDS, true);
         // 剥离 blob 里可能残留的设置字段（旧 bug 污染）：否则已清除的标记
         // 会在合并时复活——localSettings 没有该 key 时 spread 删不掉它
         this.stripPlayerSettings(apiRecords);
@@ -352,7 +381,7 @@ export class PlayRecordManager {
       const apiStart = performance.now();
       logger.info(`[PERF] API getPlayRecords START`);
       
-      apiRecords = (await api.getPlayRecords()) ?? {};
+      apiRecords = sanitizeRecordMap<PlayRecord>(await api.getPlayRecords(), MAX_PLAY_RECORDS, true);
       
       const apiEnd = performance.now();
       logger.info(`[PERF] API getPlayRecords END - took ${(apiEnd - apiStart).toFixed(2)}ms, records: ${Object.keys(apiRecords).length}`);
@@ -456,6 +485,19 @@ export class PlayRecordManager {
   }
 }
 
+function sanitizeSearchHistory(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item.trim() || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+    if (out.length >= MAX_SEARCH_HISTORY) break;
+  }
+  return out;
+}
+
 // --- SearchHistoryManager (Dynamic: API or LocalStorage) ---
 export class SearchHistoryManager {
   private static getStorageType() {
@@ -466,7 +508,7 @@ export class SearchHistoryManager {
     if (this.getStorageType() === "localstorage") {
       try {
         const data = await AsyncStorage.getItem(STORAGE_KEYS.SEARCH_HISTORY);
-        return data ? JSON.parse(data) : [];
+        return sanitizeSearchHistory(data ? JSON.parse(data) : []);
       } catch (error) {
         logger.info("Failed to get local search history:", error);
         return [];
@@ -474,7 +516,7 @@ export class SearchHistoryManager {
     }
     // 服务端空历史可能返回 null：直接返回会让调用方 setSearchHistory(null)，
     // 搜索页渲染 searchHistory.map 时白屏；空数组才是“无历史”的正确表示。
-    return (await api.getSearchHistory()) ?? [];
+    return sanitizeSearchHistory(await api.getSearchHistory());
   }
 
   static async add(keyword: string): Promise<void> {
@@ -484,7 +526,7 @@ export class SearchHistoryManager {
     if (this.getStorageType() === "localstorage") {
       return enqueueLocalWrite(async () => {
         let history = await this.get();
-        history = [trimmed, ...history.filter((k) => k !== trimmed)].slice(0, 20); // Keep latest 20
+        history = [trimmed, ...history.filter((k) => k !== trimmed)].slice(0, MAX_SEARCH_HISTORY);
         await AsyncStorage.setItem(STORAGE_KEYS.SEARCH_HISTORY, JSON.stringify(history));
       });
     }
@@ -635,10 +677,10 @@ export class LiveChannelPrefsManager {
       const data = await AsyncStorage.getItem(STORAGE_KEYS.LIVE_LAST_CHANNEL);
       if (!data) return null;
       const parsed = JSON.parse(data) as LiveLastChannel;
+      if (!parsed || typeof parsed.url !== "string" || !parsed.url) return null;
       // 旧域名迁移：存量上次频道地址可能是旧域名，读出时改写（同设置）
-      if (parsed && typeof parsed.url === "string") {
-        parsed.url = migrateLegacyDomainUrl(parsed.url);
-      }
+      parsed.url = migrateLegacyDomainUrl(parsed.url);
+      if (typeof parsed.name !== "string") parsed.name = "";
       return parsed;
     } catch (error) {
       logger.info("Failed to get last live channel:", error);
@@ -722,9 +764,19 @@ export class SettingsManager {
       const data = await AsyncStorage.getItem(STORAGE_KEYS.SETTINGS);
       if (!data) return defaultSettings;
       const parsed = JSON.parse(data);
-      const merged: AppSettings = { ...defaultSettings, ...(parsed && typeof parsed === "object" ? parsed : {}) };
+      const merged: AppSettings = { ...defaultSettings, ...(isPlainRecord(parsed) ? parsed : {}) };
       // 直播源空白（老版本存的 "" 或用户清空后保存）时回落到内置默认地址，
       // 否则已装好的机器打开直播还是“未配置直播源”；用户填过的非空地址不受影响。
+      // 类型脏数据（旧版本/手工改坏）：非字符串地址、非布尔开关、
+      // 非有限数秒数一律回落默认，否则 .trim() 抛错整份设置被丢弃。
+      if (typeof merged.m3uUrl !== "string") merged.m3uUrl = DEFAULT_M3U_URL;
+      if (typeof merged.apiBaseUrl !== "string") merged.apiBaseUrl = DEFAULT_VOD_CONFIG_URL;
+      for (const k of ["remoteInputEnabled", "autoSkipIntro", "nextEpisodeOverlayEnabled", "incognitoMode", "backgroundPlayback"] as const) {
+        if (typeof merged[k] !== "boolean") merged[k] = defaultSettings[k] ?? false;
+      }
+      if (typeof merged.introSkipSeconds !== "number" || !Number.isFinite(merged.introSkipSeconds) || merged.introSkipSeconds < 0) {
+        merged.introSkipSeconds = defaultSettings.introSkipSeconds;
+      }
       if (!merged.m3uUrl || !merged.m3uUrl.trim()) {
         merged.m3uUrl = DEFAULT_M3U_URL;
       }
@@ -748,10 +800,19 @@ export class SettingsManager {
       const savedVideoSource = (parsed as Partial<AppSettings>)?.videoSource;
       merged.videoSource = {
         ...defaultSettings.videoSource,
-        ...(savedVideoSource && typeof savedVideoSource === "object" ? savedVideoSource : {}),
+        ...(isPlainRecord(savedVideoSource) ? savedVideoSource : {}),
       };
-      if (!merged.videoSource.sources || typeof merged.videoSource.sources !== "object" || Array.isArray(merged.videoSource.sources)) {
+      if (!isPlainRecord(merged.videoSource.sources)) {
         merged.videoSource.sources = {};
+      } else {
+        // sources 值应为布尔开关，脏值剔除（detailStore 按真值判断，
+        // 字符串 "false" 会被当开启）。
+        for (const [k, v] of Object.entries(merged.videoSource.sources)) {
+          if (typeof v !== "boolean") delete merged.videoSource.sources[k];
+        }
+      }
+      if (typeof merged.videoSource.enabledAll !== "boolean") {
+        merged.videoSource.enabledAll = defaultSettings.videoSource.enabledAll;
       }
       return merged;
     } catch (error) {
@@ -784,7 +845,11 @@ export class LoginCredentialsManager {
   static async get(): Promise<LoginCredentials | null> {
     try {
       const data = await SecureStore.getItemAsync(STORAGE_KEYS.LOGIN_CREDENTIALS);
-      return data ? JSON.parse(data) : null;
+      if (!data) return null;
+      const parsed = JSON.parse(data) as LoginCredentials;
+      if (!parsed || typeof parsed.username !== "string" || !parsed.username ||
+          typeof parsed.password !== "string" || !parsed.password) return null;
+      return parsed;
     } catch (error) {
       logger.info("Failed to get login credentials:", error);
       return null;
