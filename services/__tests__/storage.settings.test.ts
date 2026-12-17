@@ -1,7 +1,7 @@
 // 内置默认直播源（services/storage.ts 的 DEFAULT_M3U_URL）：
 // 新装或老版本存的空白 m3uUrl 都应回落到默认地址，打开直播直接可用；
 // 用户填过的非空地址不受影响。
-import { SettingsManager, DEFAULT_M3U_URL, DEFAULT_VOD_CONFIG_URL } from "../storage";
+import { SettingsManager, LiveChannelPrefsManager, DEFAULT_M3U_URL, DEFAULT_VOD_CONFIG_URL } from "../storage";
 
 const mockStore = new Map<string, string>();
 jest.mock("@react-native-async-storage/async-storage", () => ({
@@ -150,13 +150,11 @@ describe("直播收藏读出校验（三轮闭环 R3）", () => {
   });
 
   it("非数组脏数据按无收藏，不把对象漏给调用方", async () => {
-    const { LiveChannelPrefsManager } = require("../storage");
     mockStore.set(FAV_KEY, JSON.stringify({ url: "https://a/1.m3u8" }));
     await expect(LiveChannelPrefsManager.getFavChannels()).resolves.toEqual([]);
   });
 
   it("过滤无 url 条目并截到写侧上限 100", async () => {
-    const { LiveChannelPrefsManager } = require("../storage");
     const many = [
       { name: "无地址" },
       null,
