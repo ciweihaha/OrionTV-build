@@ -283,7 +283,10 @@ export default function LiveScreen() {
   const buildGroups = useCallback((list: Channel[], favs: LiveLastChannel[]) => {
     const groups: Record<string, Channel[]> = {};
     if (favs.length > 0) {
-      groups[FAV_GROUP] = list.filter((c) => favs.some((f) => f.url === c.url));
+      // 三轮闭环 R2：收藏分组过滤走 Set——原来每频道扫一遍收藏表
+      // （频道数×收藏数），与卡片星标已改 Set 的口径对齐。
+      const favUrls = new Set(favs.map((f) => f.url));
+      groups[FAV_GROUP] = list.filter((c) => favUrls.has(c.url));
     }
     for (const channel of list) {
       const groupName = channel.group || "Other";

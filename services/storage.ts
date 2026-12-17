@@ -512,58 +512,84 @@ export interface M3uCacheEntry {
   channels: { id: string; name: string; url: string; logo: string; group: string; tvgId: string; urls: string[] }[];
 }
 
-export class M3uCacheManager {
-  static async get(m3uUrl: string): Promise<M3uCacheEntry | null> {
+/**
+ * 三轮闭环 R1：M3U/EPG 磁盘缓存共用一份实现（原两类各抄一遍
+ * get/save/clear 约 110 行，改一处漏一处）。差异只有 key 前缀、TTL、
+ * 载荷校验与日志名，全部参数化；行为与原实现逐项一致：
+ * - get：体积按 UTF-8 字节预检超限视为未命中；ts 缺失/非数字当过期
+ *   （否则 NaN 比较恒 false，损坏缓存永不过期）；
+ * - save/clear 走 enqueueLocalWrite 串行，防 save 与 clear 并发时
+ *   缓存被删/旧数据复活；超体积不落盘。
+ */
+async function getDiskCache<T extends { ts: number }>(
+  keyPrefix: string,
+  url: string,
+  ttlMs: number,
+  isValid: (entry: T) => boolean,
+  logName: string,
+): Promise<T | null> {
+  try {
+    const data = await AsyncStorage.getItem(keyPrefix + url);
+    if (!data) return null;
+    // 体积预检：按 UTF-8 字节算（中文列表用 data.length 会少算约 3 倍）
+    if (utf8ByteLength(data) > MAX_M3U_CACHE_BYTES) return null;
+    const entry = JSON.parse(data) as T;
+    if (!entry || !isValid(entry)) return null;
+    if (typeof entry.ts !== "number" || Date.now() - entry.ts > ttlMs) return null;
+    return entry;
+  } catch (error) {
+    logger.info(`Failed to get ${logName} cache:`, error);
+    return null;
+  }
+}
+
+function saveDiskCache<T>(keyPrefix: string, url: string, entry: T, logName: string): Promise<void> {
+  return enqueueLocalWrite(async () => {
     try {
-      const data = await AsyncStorage.getItem(STORAGE_KEYS.M3U_CACHE_PREFIX + m3uUrl);
-      if (!data) return null;
-      // 体积预检：按 UTF-8 字节算（中文列表用 data.length 会少算约 3 倍，
-      // 与 m3u8.ts 的 R16 修复同类问题）；超限视为不可用
-      if (utf8ByteLength(data) > MAX_M3U_CACHE_BYTES) return null;
-      const entry = JSON.parse(data) as M3uCacheEntry;
-      if (!entry || !Array.isArray(entry.channels)) return null;
-      // ts 缺失/非数字时当作过期：否则 NaN 比较永远为 false，
-      // 一条损坏的缓存会当成永不过期的新鲜缓存
-      if (typeof entry.ts !== "number" || Date.now() - entry.ts > M3U_CACHE_TTL_MS) return null; // 过期视为未命中
-      return entry;
+      const json = JSON.stringify(entry);
+      // utf8ByteLength 只算一次：大列表 JSON 是 MB 级，逐字符扫两遍浪费
+      const byteLength = utf8ByteLength(json);
+      if (byteLength > MAX_M3U_CACHE_BYTES) {
+        logger.info(`${logName} cache skipped (too large): ${byteLength} bytes`);
+        return;
+      }
+      await AsyncStorage.setItem(keyPrefix + url, json);
     } catch (error) {
-      logger.info("Failed to get m3u cache:", error);
-      return null;
+      logger.info(`Failed to save ${logName} cache:`, error);
     }
+  });
+}
+
+function clearDiskCache(keyPrefix: string, logName: string): Promise<void> {
+  return enqueueLocalWrite(async () => {
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const cacheKeys = keys.filter((k) => k.startsWith(keyPrefix));
+      // AsyncStorage 3.x 已移除 multiRemove，改用 removeItem 逐个删除
+      if (cacheKeys.length > 0) await Promise.all(cacheKeys.map((k) => AsyncStorage.removeItem(k)));
+    } catch (error) {
+      logger.info(`Failed to clear ${logName} cache:`, error);
+    }
+  });
+}
+
+export class M3uCacheManager {
+  static get(m3uUrl: string): Promise<M3uCacheEntry | null> {
+    return getDiskCache<M3uCacheEntry>(
+      STORAGE_KEYS.M3U_CACHE_PREFIX,
+      m3uUrl,
+      M3U_CACHE_TTL_MS,
+      (entry) => Array.isArray(entry.channels),
+      "m3u",
+    );
   }
 
-  static async save(m3uUrl: string, channels: M3uCacheEntry["channels"]): Promise<void> {
-    // 写路径串行（enqueueLocalWrite）：save 与 clear 并发时，clear 可能在
-    // save 写盘后删 key（缓存丢了），或 save 在 clear 后写盘（旧数据复活）
-    return enqueueLocalWrite(async () => {
-      try {
-        const entry: M3uCacheEntry = { ts: Date.now(), channels };
-        const json = JSON.stringify(entry);
-        // utf8ByteLength 只算一次：原来 if 里算一次、日志里又算一次，
-        // 大列表 JSON 是 MB 级，逐字符扫两遍
-        const byteLength = utf8ByteLength(json);
-        if (byteLength > MAX_M3U_CACHE_BYTES) {
-          logger.info(`m3u cache skipped (too large): ${byteLength} bytes`);
-          return;
-        }
-        await AsyncStorage.setItem(STORAGE_KEYS.M3U_CACHE_PREFIX + m3uUrl, json);
-      } catch (error) {
-        logger.info("Failed to save m3u cache:", error);
-      }
-    });
+  static save(m3uUrl: string, channels: M3uCacheEntry["channels"]): Promise<void> {
+    return saveDiskCache(STORAGE_KEYS.M3U_CACHE_PREFIX, m3uUrl, { ts: Date.now(), channels }, "m3u");
   }
 
-  static async clear(): Promise<void> {
-    return enqueueLocalWrite(async () => {
-      try {
-        const keys = await AsyncStorage.getAllKeys();
-        const m3uKeys = keys.filter((k) => k.startsWith(STORAGE_KEYS.M3U_CACHE_PREFIX));
-        // AsyncStorage 3.x 已移除 multiRemove，改用 removeItem 逐个删除
-        if (m3uKeys.length > 0) await Promise.all(m3uKeys.map((k) => AsyncStorage.removeItem(k)));
-      } catch (error) {
-        logger.info("Failed to clear m3u cache:", error);
-      }
-    });
+  static clear(): Promise<void> {
+    return clearDiskCache(STORAGE_KEYS.M3U_CACHE_PREFIX, "m3u");
   }
 }
 
@@ -577,49 +603,22 @@ export interface EpgCacheEntry {
 }
 
 export class EpgCacheManager {
-  static async get(epgUrl: string): Promise<EpgCacheEntry | null> {
-    try {
-      const data = await AsyncStorage.getItem(STORAGE_KEYS.EPG_CACHE_PREFIX + epgUrl);
-      if (!data) return null;
-      if (utf8ByteLength(data) > MAX_M3U_CACHE_BYTES) return null;
-      const entry = JSON.parse(data) as EpgCacheEntry;
-      if (!entry || !entry.data || !entry.data.channels || typeof entry.data.channels !== 'object') return null;
-      if (typeof entry.ts !== 'number' || Date.now() - entry.ts > EPG_CACHE_TTL_MS) return null; // 过期视为未命中
-      return entry;
-    } catch (error) {
-      logger.info('Failed to get epg cache:', error);
-      return null;
-    }
+  static get(epgUrl: string): Promise<EpgCacheEntry | null> {
+    return getDiskCache<EpgCacheEntry>(
+      STORAGE_KEYS.EPG_CACHE_PREFIX,
+      epgUrl,
+      EPG_CACHE_TTL_MS,
+      (entry) => !!entry.data && !!entry.data.channels && typeof entry.data.channels === "object",
+      "epg",
+    );
   }
 
-  static async save(epgUrl: string, data: EpgData): Promise<void> {
-    // 写路径串行（与 M3uCacheManager 同款 save/clear 竞态）
-    return enqueueLocalWrite(async () => {
-      try {
-        const entry: EpgCacheEntry = { ts: Date.now(), data };
-        const json = JSON.stringify(entry);
-        const byteLength = utf8ByteLength(json);
-        if (byteLength > MAX_M3U_CACHE_BYTES) {
-          logger.info(`epg cache skipped (too large): ${byteLength} bytes`);
-          return;
-        }
-        await AsyncStorage.setItem(STORAGE_KEYS.EPG_CACHE_PREFIX + epgUrl, json);
-      } catch (error) {
-        logger.info('Failed to save epg cache:', error);
-      }
-    });
+  static save(epgUrl: string, data: EpgData): Promise<void> {
+    return saveDiskCache(STORAGE_KEYS.EPG_CACHE_PREFIX, epgUrl, { ts: Date.now(), data }, "epg");
   }
 
-  static async clear(): Promise<void> {
-    return enqueueLocalWrite(async () => {
-      try {
-        const keys = await AsyncStorage.getAllKeys();
-        const epgKeys = keys.filter((k) => k.startsWith(STORAGE_KEYS.EPG_CACHE_PREFIX));
-        if (epgKeys.length > 0) await Promise.all(epgKeys.map((k) => AsyncStorage.removeItem(k)));
-      } catch (error) {
-        logger.info('Failed to clear epg cache:', error);
-      }
-    });
+  static clear(): Promise<void> {
+    return clearDiskCache(STORAGE_KEYS.EPG_CACHE_PREFIX, "epg");
   }
 }
 
@@ -661,16 +660,19 @@ export class LiveChannelPrefsManager {
       const data = await AsyncStorage.getItem(STORAGE_KEYS.LIVE_FAV_CHANNELS);
       if (!data) return [];
       const parsed = JSON.parse(data) as LiveLastChannel[];
+      // 三轮闭环 R3：读侧与写侧同口径——原来非数组脏数据原样返回
+      // （调用方 .some/.map 直接崩）、条数也不封顶（写侧上限 100，
+      // 脏/旧数据可远超）。非数组按无收藏，过滤无 url 条目，截到 100。
+      if (!Array.isArray(parsed)) return [];
+      const favs = parsed
+        .filter((fav) => fav && typeof fav.url === "string")
+        .slice(0, 100);
       // 旧域名迁移：收藏频道地址读出时改写，与新 m3u 里的地址对齐，
       // 否则收藏行高亮/取消收藏按 url 比对会对不上（同设置迁移）。
-      if (Array.isArray(parsed)) {
-        for (const fav of parsed) {
-          if (fav && typeof fav.url === "string") {
-            fav.url = migrateLegacyDomainUrl(fav.url);
-          }
-        }
+      for (const fav of favs) {
+        fav.url = migrateLegacyDomainUrl(fav.url);
       }
-      return parsed;
+      return favs;
     } catch (error) {
       logger.info("Failed to get favorite live channels:", error);
       return [];

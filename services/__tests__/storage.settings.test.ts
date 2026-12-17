@@ -141,3 +141,33 @@ describe("旧域名存量设置迁移", () => {
     expect(settings.m3uUrl).toBe("https://example.com/custom.m3u");
   });
 });
+
+describe("直播收藏读出校验（三轮闭环 R3）", () => {
+  const FAV_KEY = "mytv_live_fav_channels";
+  beforeEach(() => {
+    mockStore.clear();
+    jest.clearAllMocks();
+  });
+
+  it("非数组脏数据按无收藏，不把对象漏给调用方", async () => {
+    const { LiveChannelPrefsManager } = require("../storage");
+    mockStore.set(FAV_KEY, JSON.stringify({ url: "https://a/1.m3u8" }));
+    await expect(LiveChannelPrefsManager.getFavChannels()).resolves.toEqual([]);
+  });
+
+  it("过滤无 url 条目并截到写侧上限 100", async () => {
+    const { LiveChannelPrefsManager } = require("../storage");
+    const many = [
+      { name: "无地址" },
+      null,
+      ...Array.from({ length: 105 }, (_, i) => ({
+        url: `https://a/${i}.m3u8`,
+        name: `台${i}`,
+      })),
+    ];
+    mockStore.set(FAV_KEY, JSON.stringify(many));
+    const favs = await LiveChannelPrefsManager.getFavChannels();
+    expect(favs).toHaveLength(100);
+    expect(favs[0].url).toBe("https://a/0.m3u8");
+  });
+});

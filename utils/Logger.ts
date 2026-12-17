@@ -33,6 +33,17 @@ let sharedMinLevel: LogLevel = LogLevel.DEBUG;
 const LOG_FILE_NAME = "oriontv.log";
 const MAX_LOG_FILE_BYTES = 200 * 1024;
 const MAX_LOG_LINES = 500;
+/**
+ * 三轮闭环 R1：单行上限。原来行内容无上限、trim 又至少保留 1 行，
+ * 一条带 MB 级对象/堆栈的 warn 就能让 oriontv.log 远超 200KB 上限，
+ * 且每次落盘整文件重写都背着它。超长行截断并标注原长，定位信息保留。
+ */
+export const MAX_LOG_LINE_CHARS = 8192;
+
+export function truncateLogLine(line: string): string {
+  if (line.length <= MAX_LOG_LINE_CHARS) return line;
+  return `${line.slice(0, MAX_LOG_LINE_CHARS)}…[truncated ${line.length - MAX_LOG_LINE_CHARS} chars]`;
+}
 
 let fileLogLines: string[] = [];
 let fileLogBytes = 0;
@@ -40,6 +51,11 @@ let fileLogBytes = 0;
 let fileLogSeeded = false;
 // 串行落盘队列：File.write 是整文件覆盖，并发写会互相丢数据
 let fileLogChain: Promise<void> = Promise.resolve();
+// 三轮闭环 R2：突发合并——原来每条 warn/error 都排一次整文件（≤200KB）
+// 重写，错误风暴时队列里堆几十次全量写。已排队/在写时只标脏，当前
+// 这轮写完若脏再补写一次；首条仍立即落盘，不加延迟、不丢尾巴。
+let fileLogFlushQueued = false;
+let fileLogDirty = false;
 
 function trimFileLogLines(): void {
   while (
@@ -71,7 +87,7 @@ function formatFileLine(level: string, tag: string | undefined, message: any, ar
   const timestamp = new Date().toISOString();
   const prefix = tag ? `[${timestamp}][${level}][${tag}]` : `[${timestamp}][${level}]`;
   const parts = [serializeLogArg(message), ...args.map(serializeLogArg)].filter((p) => p !== "");
-  return `${prefix} ${parts.join(" ")}`;
+  return truncateLogLine(`${prefix} ${parts.join(" ")}`);
 }
 
 async function flushFileLog(): Promise<void> {
@@ -80,7 +96,10 @@ async function flushFileLog(): Promise<void> {
     if (!fileLogSeeded) {
       fileLogSeeded = true;
       try {
-        if (file.exists) {
+        // 三轮闭环 R1：种子读封顶——写侧有 200KB 上限，读侧原来
+        // file.text() 无上限，文件损坏/被写坏成超大时整份进内存。
+        // 超限不读旧日志（本次整文件覆盖即自愈）。
+        if (file.exists && file.size <= MAX_LOG_FILE_BYTES * 2) {
           const prev = await file.text();
           if (prev) {
             fileLogLines = [...prev.split("\n"), ...fileLogLines];
@@ -102,9 +121,25 @@ function appendToFileLog(line: string): void {
   fileLogLines.push(line);
   fileLogBytes += utf8ByteLength(line) + 1;
   trimFileLogLines();
-  fileLogChain = fileLogChain.then(flushFileLog).catch(() => {
-    // flushFileLog 内部已吞错；这里只防链本身断裂
-  });
+  if (fileLogFlushQueued) {
+    fileLogDirty = true;
+    return;
+  }
+  fileLogFlushQueued = true;
+  fileLogChain = fileLogChain
+    .then(async () => {
+      try {
+        do {
+          fileLogDirty = false;
+          await flushFileLog();
+        } while (fileLogDirty);
+      } finally {
+        fileLogFlushQueued = false;
+      }
+    })
+    .catch(() => {
+      // flushFileLog 内部已吞错；这里只防链本身断裂
+    });
 }
 
 class LoggerClass {
