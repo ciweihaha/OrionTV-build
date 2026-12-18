@@ -576,8 +576,14 @@ async function getDiskCache<T extends { ts: number }>(
     // 体积预检：按 UTF-8 字节算（中文列表用 data.length 会少算约 3 倍）
     if (utf8ByteLength(data) > MAX_M3U_CACHE_BYTES) return null;
     const entry = JSON.parse(data) as T;
-    if (!entry || !isValid(entry)) return null;
-    if (typeof entry.ts !== "number" || Date.now() - entry.ts > ttlMs) return null;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || !isValid(entry)) return null;
+    // ts 须有限数字且不能在未来（留 5 分钟时钟偏差）：未来 ts 时
+    // Date.now()-ts 为负恒不超 TTL，损坏缓存会永不过期（第 7 轮）
+    const now = Date.now();
+    if (
+      typeof entry.ts !== "number" || !Number.isFinite(entry.ts) ||
+      entry.ts > now + 5 * 60 * 1000 || now - entry.ts > ttlMs
+    ) return null;
     return entry;
   } catch (error) {
     logger.info(`Failed to get ${logName} cache:`, error);

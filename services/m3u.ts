@@ -119,18 +119,49 @@ function mergeSameNameChannels(channels: Channel[]): Channel[] {
   return merged;
 }
 
-/** 旧版磁盘缓存没有 tvgId/urls 字段：读出后补默认值，避免上层读到 undefined */
+/** 磁盘缓存频道数上限：正常列表几百台，脏缓存封顶防渲染/内存失控 */
+const MAX_CACHED_CHANNELS = 10_000;
+/** 单频道线路上限：同名合并正常几条，脏缓存封顶 */
+const MAX_CHANNEL_URLS = 20;
+
+const asString = (v: unknown, fallback: string): string =>
+  typeof v === 'string' && v ? v : fallback;
+
+/** 旧版磁盘缓存没有 tvgId/urls 字段：读出后补默认值，避免上层读到 undefined。
+ *  第 7 轮：字段类型脏（name 是数字、urls 是字符串等）也逐项回落——
+ *  原来只判 nullish，数字台名会让上层 toLowerCase 直接崩。 */
 export function normalizeChannel(ch: Partial<Channel> & { url: string }): Channel {
   const url = ch.url;
+  const rawUrls: unknown[] = Array.isArray(ch.urls) ? ch.urls : [];
+  const urls: string[] = [];
+  for (const u of [url, ...rawUrls]) {
+    if (typeof u === 'string' && u && !urls.includes(u)) urls.push(u);
+    if (urls.length >= MAX_CHANNEL_URLS) break;
+  }
   return {
-    id: ch.id ?? url,
-    name: ch.name ?? 'Unknown',
+    id: asString(ch.id, url),
+    name: asString(ch.name, 'Unknown'),
     url,
-    logo: ch.logo ?? '',
-    group: ch.group ?? 'Default',
-    tvgId: ch.tvgId ?? '',
-    urls: ch.urls && ch.urls.length > 0 ? ch.urls : [url],
+    logo: typeof ch.logo === 'string' ? ch.logo : '',
+    group: asString(ch.group, 'Default'),
+    tvgId: typeof ch.tvgId === 'string' ? ch.tvgId : '',
+    urls,
   };
+}
+
+/** 磁盘缓存读出校验：非数组按空、剔除非对象/无合法 url 条目、条数封顶。
+ *  原来只判 Array.isArray，[null] 这类脏缓存会在 normalizeChannel 崩。 */
+export function sanitizeCachedChannels(raw: unknown): Channel[] {
+  if (!Array.isArray(raw)) return [];
+  const channels: Channel[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const ch = item as Partial<Channel>;
+    if (typeof ch.url !== 'string' || !ch.url) continue;
+    channels.push(normalizeChannel({ ...ch, url: ch.url }));
+    if (channels.length >= MAX_CACHED_CHANNELS) break;
+  }
+  return channels;
 }
 
 // M3U 拉取超时（毫秒）
@@ -183,10 +214,10 @@ export const getCachedM3u = async (m3uUrl: string): Promise<Channel[]> => {
   const mem = m3uMemCache.get(m3uUrl);
   if (mem && mem.length > 0) return mem;
   const disk = await M3uCacheManager.get(m3uUrl);
-  if (disk && disk.channels.length > 0) {
-    // 旧版缓存没有 tvgId/urls：归一化后再用，否则上层读到 undefined
-    const channels = disk.channels.map(normalizeChannel);
-    m3uMemCache.set(m3uUrl, channels);
+  if (disk) {
+    // 旧版缓存没有 tvgId/urls：归一化后再用；脏条目剔除（第 7 轮）
+    const channels = sanitizeCachedChannels(disk.channels);
+    if (channels.length > 0) m3uMemCache.set(m3uUrl, channels);
     return channels;
   }
   return [];

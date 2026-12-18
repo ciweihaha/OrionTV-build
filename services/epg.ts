@@ -294,16 +294,61 @@ async function fetchAndParseEpg(epgUrl: string): Promise<EpgData | null> {
   }
 }
 
+/** 磁盘缓存频道/节目数上限：正常 55 台、每台每天几十条，脏缓存封顶 */
+const MAX_CACHED_EPG_CHANNELS = 2_000;
+const MAX_CACHED_PROGRAMMES = 1_000;
+
+/** 磁盘缓存读出校验（第 7 轮）：原来只判 channels 是 object，数组也过、
+ *  programmes 非数组/台名非字符串/时间非数字都会让上层崩。逐项过滤：
+ *  频道须普通对象、节目须标题字符串且 endAt>startAt 的有限数字。 */
+export function sanitizeEpgData(raw: unknown): EpgData {
+  const channels: Record<string, EpgChannel> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { channels };
+  const rawChannels = (raw as { channels?: unknown }).channels;
+  if (!rawChannels || typeof rawChannels !== 'object' || Array.isArray(rawChannels)) {
+    return { channels };
+  }
+  for (const [id, value] of Object.entries(rawChannels)) {
+    if (!id || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const ch = value as Partial<EpgChannel>;
+    const programmes: EpgProgramme[] = [];
+    if (Array.isArray(ch.programmes)) {
+      for (const p of ch.programmes) {
+        if (!p || typeof p !== 'object') continue;
+        const prog = p as Partial<EpgProgramme>;
+        if (
+          typeof prog.title !== 'string' || !prog.title ||
+          typeof prog.startAt !== 'number' || !Number.isFinite(prog.startAt) ||
+          typeof prog.endAt !== 'number' || !Number.isFinite(prog.endAt) ||
+          prog.endAt <= prog.startAt
+        ) continue;
+        programmes.push({ title: prog.title, startAt: prog.startAt, endAt: prog.endAt });
+        if (programmes.length >= MAX_CACHED_PROGRAMMES) break;
+      }
+    }
+    programmes.sort((x, y) => x.startAt - y.startAt);
+    channels[id] = {
+      id,
+      name: typeof ch.name === 'string' && ch.name ? ch.name : id,
+      programmes,
+    };
+    if (Object.keys(channels).length >= MAX_CACHED_EPG_CHANNELS) break;
+  }
+  return { channels };
+}
+
 /** 读缓存的节目单：内存 → 磁盘（6 小时有效）。未命中返回 null。 */
 export async function getCachedEpg(epgUrl: string): Promise<EpgData | null> {
   const mem = epgMemCache.get(epgUrl);
   if (mem && Object.keys(mem.channels).length > 0) return mem;
   const disk = await EpgCacheManager.get(epgUrl);
-  if (disk && Object.keys(disk.data.channels).length > 0) {
-    epgMemCache.set(epgUrl, disk.data);
+  if (disk) {
+    const data = sanitizeEpgData(disk.data);
+    if (Object.keys(data.channels).length === 0) return null;
+    epgMemCache.set(epgUrl, data);
     // 磁盘条目已通过 TTL 校验，写入时间就是它的保存时间
     epgMemCacheTs.set(epgUrl, disk.ts);
-    return disk.data;
+    return data;
   }
   return null;
 }
