@@ -31,6 +31,18 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
   const hasPlayedRef = useRef(false);
   const recoveryAttemptsRef = useRef(0);
   const recoveringRef = useRef(false);
+  // 世代号：每次换台/卸载递增。恢复重载（replaceAsync）是异步的，期间
+  // 用户换台后旧台的失败回调若照常执行，会误报新台（上层按当前频道
+  // 跳台，把刚切过去的新台跳走）并清掉新台的超时计时；所有异步回调
+  // （重载 settle、定时器、播放器事件）都先核对世代号，过期直接丢弃。
+  const generationRef = useRef(0);
+  // 恢复序号：每次同台恢复递增，旧一次恢复的 settle 回调不干扰新一次
+  // （error 事件与重载失败双通道通知时，旧回调不能提前上报坏源）。
+  const recoverySeqRef = useRef(0);
+  // 最新一次恢复的 replaceAsync 是否还没 settle：没 settle 时来的
+  // error 事件多半是同一次失败的双通道通知，等重载结果决定，
+  // 不重复消耗恢复次数；已 settle 后来的 error 才是恢复后又失败。
+  const replacePendingRef = useRef(false);
   // V1.5：每个 streamUrl 只上报一次错误，避免上层重复跳台
   const errorReportedForRef = useRef<string | null>(null);
   // 最新错误回调的 ref：上层 handlePlaybackError 的依赖含 isPanelVisible，
@@ -46,7 +58,8 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
   // expo-video player: source changes auto-replace via replaceAsync.
   const player = useVideoPlayer(streamUrl ? { uri: streamUrl } : null);
 
-  const reportErrorOnce = useCallback((url: string | null) => {
+  const reportErrorOnce = useCallback((url: string | null, generation: number) => {
+    if (generation !== generationRef.current) return; // 旧台的迟到上报，丢弃
     if (!url || errorReportedForRef.current === url) return;
     errorReportedForRef.current = url;
     onPlaybackErrorRef.current?.();
@@ -69,17 +82,23 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
   // 卡顿/加载超时到点时的处理（每渲染更新，定时器永远调最新版本，
   // 拿到当前 player/streamUrl，不受 effect 闭包过期影响）：
   // 已播出过且恢复次数未用尽 → 同台重载拉新清单续播；否则上报坏源。
-  const stallHandlerRef = useRef<() => void>(() => {});
+  const stallHandlerRef = useRef<(generation: number) => void>(() => {});
   const armStallTimer = useCallback(
-    (ms: number) => {
+    (ms: number, generation: number) => {
       clearStallTimer();
-      timeoutRef.current = setTimeout(() => stallHandlerRef.current(), ms);
+      timeoutRef.current = setTimeout(() => {
+        if (generation !== generationRef.current) return; // 旧台的计时，丢弃
+        stallHandlerRef.current(generation);
+      }, ms);
     },
     [clearStallTimer],
   );
 
-  stallHandlerRef.current = () => {
-    if (!streamUrl) return;
+  // 卡顿超时/播放错误/恢复重载失败的统一入口：恢复次数未用尽就同台
+  // 重载再试（重载 promise reject 也走这里，剩余次数不浪费），用尽
+  // 或首播失败才上报坏源交上层切线路/跳台。
+  stallHandlerRef.current = (generation: number) => {
+    if (!streamUrl || generation !== generationRef.current) return;
     if (
       shouldRecoverLive({
         hasPlayed: hasPlayedRef.current,
@@ -87,40 +106,61 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
       })
     ) {
       recoveryAttemptsRef.current += 1;
+      const seq = ++recoverySeqRef.current;
       recoveringRef.current = true;
+      replacePendingRef.current = true;
       setIsLoading(true);
       setIsTimeout(false);
-      armStallTimer(LIVE_RECOVERY_TIMEOUT_MS);
+      armStallTimer(LIVE_RECOVERY_TIMEOUT_MS, generation);
       // 同地址重载：重新拉清单（旧清单窗口播完/序号倒退时靠它续上）。
-      // 重载本身失败就不再等，直接按坏源上报。
-      player.replaceAsync({ uri: streamUrl }).catch(() => {
-        recoveringRef.current = false;
-        clearStallTimer();
-        setIsTimeout(true);
-        setIsLoading(false);
-        reportErrorOnce(streamUrl);
-      });
+      const onSettled = (failed: boolean) => {
+        // 换台/卸载后旧台回调、已被新一次恢复取代的旧回调、已播出
+        // 确认（recovering 已清）后才迟到的失败，都不干扰当前播放
+        if (generation !== generationRef.current || seq !== recoverySeqRef.current) return;
+        replacePendingRef.current = false;
+        if (failed && recoveringRef.current) {
+          stallHandlerRef.current(generation);
+        }
+      };
+      try {
+        player.replaceAsync({ uri: streamUrl }).then(
+          () => onSettled(false),
+          () => onSettled(true),
+        );
+      } catch {
+        onSettled(true);
+      }
       return;
     }
     recoveringRef.current = false;
+    replacePendingRef.current = false;
+    clearStallTimer();
     setIsTimeout(true);
     setIsLoading(false);
-    reportErrorOnce(streamUrl);
+    reportErrorOnce(streamUrl, generation);
   };
 
   // 播出确认：记 hasPlayed、撤卡顿计时、武装稳定计时（播满 60 秒
   // 恢复次数清零，偶发断流不累计；播几秒就断的台则不会无限重载）
-  const confirmPlaying = useCallback(() => {
-    hasPlayedRef.current = true;
-    recoveringRef.current = false;
-    clearStallTimer();
-    clearStableTimer();
-    stableTimerRef.current = setTimeout(() => {
-      recoveryAttemptsRef.current = 0;
-    }, LIVE_STABLE_RESET_MS);
-  }, [clearStallTimer, clearStableTimer]);
+  const confirmPlaying = useCallback(
+    (generation: number) => {
+      if (generation !== generationRef.current) return;
+      hasPlayedRef.current = true;
+      recoveringRef.current = false;
+      replacePendingRef.current = false;
+      clearStallTimer();
+      clearStableTimer();
+      stableTimerRef.current = setTimeout(() => {
+        if (generation !== generationRef.current) return;
+        recoveryAttemptsRef.current = 0;
+      }, LIVE_STABLE_RESET_MS);
+    },
+    [clearStallTimer, clearStableTimer],
+  );
 
   useEffect(() => {
+    // 新一台新世代：旧台所有未 settle 的异步回调从此全部过期
+    const generation = ++generationRef.current;
     clearStallTimer();
     clearStableTimer();
 
@@ -130,18 +170,22 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
     hasPlayedRef.current = false;
     recoveryAttemptsRef.current = 0;
     recoveringRef.current = false;
+    replacePendingRef.current = false;
 
     if (streamUrl) {
       setIsLoading(true);
       setIsTimeout(false);
       // 首播加载超时 15 秒：未播出过不做同台恢复，坏源尽快跳台
-      armStallTimer(LIVE_INITIAL_TIMEOUT_MS);
+      armStallTimer(LIVE_INITIAL_TIMEOUT_MS, generation);
     } else {
       setIsLoading(false);
       setIsTimeout(false);
     }
 
     return () => {
+      // 换台/卸载先让本台回调过期，再撤计时（顺序不能反：cleanup 与
+      // 下一台 effect 之间迟到的旧回调也不能碰新台状态）
+      generationRef.current += 1;
       clearStallTimer();
       clearStableTimer();
     };
@@ -150,6 +194,10 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
   // Bridge expo-video player events to the PlaybackStatus shape the
   // parent expects (same fields expo-av's AVPlaybackStatus carried).
   useEffect(() => {
+    // 本 effect 在换台 effect 之后跑，读到的正是本台的世代号；换台后
+    // 旧监听即使收到迟到事件（旧源的 error/playing）也直接丢弃，
+    // 不误报新台、不把新台误记为已播出
+    const generation = generationRef.current;
     const emit = (patch: Partial<PlaybackStatus>) => {
       onPlaybackStatusUpdate({
         isLoaded: player.status === 'readyToPlay',
@@ -164,8 +212,9 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
 
     const subs = [
       player.addListener('statusChange', ({ status, error }) => {
+        if (generation !== generationRef.current) return;
         if (status === 'readyToPlay') {
-          confirmPlaying();
+          confirmPlaying(generation);
           setIsLoading(false);
           setIsTimeout(false);
           // Autoplay live streams.
@@ -185,32 +234,36 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
               : hasPlayedRef.current
                 ? LIVE_STALL_TIMEOUT_MS
                 : LIVE_INITIAL_TIMEOUT_MS,
+            generation,
           );
           emit({ isLoaded: false, isBuffering: true });
         } else if (status === 'error') {
+          if (recoveringRef.current && replacePendingRef.current) {
+            // 恢复重载还没 settle 就来的 error：多半是同一次失败的
+            // 双通道通知（重载 promise 也会 reject）。等重载结果统一
+            // 决定，不在这里重复消耗恢复次数、不撤恢复超时计时
+            emit({ isLoaded: false, isPlaying: false, isBuffering: true });
+            return;
+          }
           clearStableTimer();
           clearStallTimer();
-          if (
-            shouldRecoverLive({
-              hasPlayed: hasPlayedRef.current,
-              recoveryAttempts: recoveryAttemptsRef.current,
-            })
-          ) {
+          if (hasPlayedRef.current) {
             // 已播出过才报错（清单过期/序号倒退等）：先同台重载恢复，
             // 不直接跳台；恢复次数用尽后 stallHandlerRef 会上报坏源
             emit({ isLoaded: false, isPlaying: false, isBuffering: true });
-            stallHandlerRef.current();
+            stallHandlerRef.current(generation);
           } else {
             setIsLoading(false);
             setIsTimeout(true);
             emit({ isLoaded: false, isPlaying: false, isBuffering: false, error: error?.message });
-            reportErrorOnce(streamUrl); // V1.5：播放错误交由上层跳台
+            reportErrorOnce(streamUrl, generation); // V1.5：播放错误交由上层跳台
           }
         }
       }),
       player.addListener('playingChange', ({ isPlaying }) => {
+        if (generation !== generationRef.current) return;
         if (isPlaying) {
-          confirmPlaying();
+          confirmPlaying(generation);
           setIsLoading(false);
           setIsTimeout(false);
         }
