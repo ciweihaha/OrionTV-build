@@ -134,12 +134,38 @@ const mapAggItem = (item: AggVideoItem): RowItem => {
   } as unknown as RowItem;
 };
 
+/**
+ * 按片名去重（第 10 轮）：agg 按请求页码轮换上游站，同一部影片可能
+ * 在同一页/不同页由不同站返回（vod_id 前缀不同、片名相同）；豆瓣
+ * 分页换页也可能与上一页重叠。首页 FlatList 的 keyExtractor 用片名，
+ * 重复片名会撞 key 并出重复卡片。首屏与翻页追加统一走这里（原来
+ * 只有追加去重，首屏同页重复漏了）。无片名的条目直接丢弃（与追加
+ * 分支旧行为一致）。existing 为屏上已有条目，首屏传空。
+ */
+const dedupeRowItemsByTitle = (items: RowItem[], existing: RowItem[] = []): RowItem[] => {
+  const seen = new Set<string>();
+  for (const it of existing) {
+    const k = String(it.title || "").trim().toLowerCase();
+    if (k) seen.add(k);
+  }
+  return items.filter((it) => {
+    const k = String(it.title || "").trim().toLowerCase();
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+};
+
 // 添加缓存项接口
 interface CacheItem {
   data: RowItem[];
   timestamp: number;
   type: 'movie' | 'tv' | 'record';
   hasMore: boolean;
+  // 豆瓣偏移（服务端 offset）：缓存命中恢复时用。data 是去重后的条目，
+  // 条数不等于已消费的原始偏移；不存这个值，命中后翻页会重发已消费
+  // 的窗口。缓存被截断时记缓存条数，命中后重取重叠窗口靠去重补回。
+  pageStart?: number;
   // 仅 CMS 分支用：翻页时从缓存页数继续，不得把缓存的 40 条当成“已加载全部”。
   pagecount?: number;
   aggPage?: number;
@@ -315,7 +341,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
       set({
         loading: false,
         contentData: cachedData.data,
-        pageStart: cachedData.data.length,
+        pageStart: cachedData.pageStart ?? cachedData.data.length,
         aggPage: selectedCategory.cmsType ? (cachedData.aggPage ?? 1) : 0,
         hasMore: cachedData.hasMore,
         error: null,
@@ -445,14 +471,17 @@ const useHomeStore = create<HomeState>((set, get) => ({
           if (!Array.isArray(doubanResult?.list)) {
             throw new Error("DOUBAN_INVALID_RESPONSE");
           }
-          const doubanItems = doubanResult.list.map((item) => ({
-            ...item,
-            id: item.title,
-            source: "douban",
-          })) as RowItem[];
+          const doubanItems = dedupeRowItemsByTitle(
+            doubanResult.list.map((item) => ({
+              ...item,
+              id: item.title,
+              source: "douban",
+            })) as RowItem[],
+          );
           set({
             contentData: doubanItems,
-            pageStart: doubanItems.length,
+            // 偏移按原始返回条数推进（去重后条数会让下次请求重叠）
+            pageStart: doubanResult.list.length,
             aggPage: 0,
             hasMore: doubanResult.list.length !== 0,
             error: null,
@@ -564,18 +593,20 @@ const useHomeStore = create<HomeState>((set, get) => ({
           // loadMore 直接取第 2 页，第 41 条之后永久丢失。截断时记
           // aggPage: 0 + hasMore: true，下次 loadMore 重取第 1 页，
           // 去重补回截掉的条目（服务端页大小未证实，属防御性修复）。
-          const firstPageTruncated = newItems.length > MAX_ITEMS_PER_CACHE;
+          const dedupedFirst = dedupeRowItemsByTitle(newItems);
+          const firstPageTruncated = dedupedFirst.length > MAX_ITEMS_PER_CACHE;
           dataCache.set(cacheKey, {
-            data: newItems.slice(0, MAX_ITEMS_PER_CACHE),
+            data: dedupedFirst.slice(0, MAX_ITEMS_PER_CACHE),
             timestamp: Date.now(),
             type: selectedCategory.type || 'tv',
             hasMore: firstPageTruncated ? true : nextHasMore,
             pagecount: result.pagecount,
             aggPage: firstPageTruncated ? 0 : 1,
+            pageStart: firstPageTruncated ? MAX_ITEMS_PER_CACHE : newItems.length,
             filterGroups,
           });
           set({
-            contentData: newItems,
+            contentData: dedupedFirst,
             pageStart: newItems.length,
             aggPage: 1,
             hasMore: nextHasMore,
@@ -605,26 +636,18 @@ const useHomeStore = create<HomeState>((set, get) => ({
               hasMore: truncated ? true : nextHasMore,
               pagecount: result.pagecount,
               aggPage: truncated ? existingCache.aggPage : nextPg,
+              pageStart: truncated
+                ? MAX_ITEMS_PER_CACHE
+                : (existingCache.pageStart ?? existingCache.data.length) + newItems.length,
             });
           }
           set((state) => {
-            // 2026-11-02 翻页去重：服务端改为按请求页码轮换上游站，
-            // 同一部影片可能在不同页由不同站返回（vod_id 前缀不同、片名相同），
-            // 追加时按片名去重，网格不再出现重复卡片。
-            const seen = new Set<string>();
-            for (const it of state.contentData) {
-              const k = String(it.title || "").trim().toLowerCase();
-              if (k) seen.add(k);
-            }
-            const deduped = newItems.filter((it) => {
-              const k = String(it.title || "").trim().toLowerCase();
-              if (!k || seen.has(k)) return false;
-              seen.add(k);
-              return true;
-            });
+            const deduped = dedupeRowItemsByTitle(newItems, state.contentData);
             return {
               contentData: [...state.contentData, ...deduped],
-              pageStart: state.pageStart + deduped.length,
+              // 偏移按原始返回条数推进：整页重复时 deduped 为 0，
+              // 按去重后条数推进会原地重发同一页
+              pageStart: state.pageStart + newItems.length,
               aggPage: nextPg,
               hasMore: nextHasMore,
               cmsFilterAvailable: true,
@@ -649,11 +672,12 @@ const useHomeStore = create<HomeState>((set, get) => ({
           throw new Error("DOUBAN_INVALID_RESPONSE");
         }
 
-        const newItems = result.list.map((item) => ({
+        const rawItems = result.list.map((item) => ({
           ...item,
           id: item.title,
           source: "douban",
         })) as RowItem[];
+        const newItems = dedupeRowItemsByTitle(rawItems);
 
         const cacheKey = getCacheKey(selectedCategory);
 
@@ -674,17 +698,21 @@ const useHomeStore = create<HomeState>((set, get) => ({
           // 限制缓存的数据条目数，但不限制显示的数据
           const cacheItems = newItems.slice(0, MAX_ITEMS_PER_CACHE);
 
-          // 存储新缓存
+          // 存储新缓存。缓存偏移：截断时记缓存条数（命中后重取重叠
+          // 窗口靠去重补回），未截断记原始返回条数
           dataCache.set(cacheKey, {
             data: cacheItems,
             timestamp: Date.now(),
             type: selectedCategory.type,
-            hasMore: true // 始终为 true，因为我们允许继续加载
+            hasMore: true, // 始终为 true，因为我们允许继续加载
+            pageStart:
+              newItems.length > MAX_ITEMS_PER_CACHE ? cacheItems.length : rawItems.length,
           });
 
           set({
             contentData: newItems, // 使用完整的新数据
-            pageStart: newItems.length,
+            // 偏移按原始返回条数推进（去重后条数会让下次请求重叠）
+            pageStart: rawItems.length,
             hasMore: result.list.length !== 0,
             error: null,
             errorDetail: null,
@@ -696,36 +724,35 @@ const useHomeStore = create<HomeState>((set, get) => ({
           if (existingCache) {
             // 只有当缓存数据少于最大限制时才更新缓存
             if (existingCache.data.length < MAX_ITEMS_PER_CACHE) {
-              const updatedData = [...existingCache.data, ...newItems];
+              // 缓存里存去重后的条目：与屏上已有（含缓存本身）同名的不重复存
+              const updatedData = [
+                ...existingCache.data,
+                ...dedupeRowItemsByTitle(newItems, existingCache.data),
+              ];
               const limitedCacheData = updatedData.slice(0, MAX_ITEMS_PER_CACHE);
+              const cacheTruncated = updatedData.length > MAX_ITEMS_PER_CACHE;
 
               // 真 LRU：Map.set 不改变已有 key 的插入序，先删再设才移到末尾
               dataCache.delete(cacheKey);
               dataCache.set(cacheKey, {
                 ...existingCache,
                 data: limitedCacheData,
-                hasMore: true // 始终为 true，因为我们允许继续加载
+                hasMore: true, // 始终为 true，因为我们允许继续加载
+                pageStart: cacheTruncated
+                  ? limitedCacheData.length
+                  : (existingCache.pageStart ?? existingCache.data.length) + rawItems.length,
               });
             }
           }
 
-          // 翻页去重：与 CMS 分支同理，豆瓣分页接口换页时也可能返回
-          // 与上一页重叠的条目，按片名去重，网格不再出现重复卡片
           set((state) => {
-            const seen = new Set<string>();
-            for (const it of state.contentData) {
-              const k = String(it.title || "").trim().toLowerCase();
-              if (k) seen.add(k);
-            }
-            const deduped = newItems.filter((it) => {
-              const k = String(it.title || "").trim().toLowerCase();
-              if (!k || seen.has(k)) return false;
-              seen.add(k);
-              return true;
-            });
+            const deduped = dedupeRowItemsByTitle(newItems, state.contentData);
             return {
               contentData: [...state.contentData, ...deduped],
-              pageStart: state.pageStart + deduped.length,
+              // 偏移按原始返回条数推进：整页重复时 deduped 为 0，
+              // 按去重后条数推进偏移原地不动、hasMore 仍 true，
+              // 滚动会无限重发同一页请求
+              pageStart: state.pageStart + rawItems.length,
               hasMore: result.list.length !== 0,
               error: null,
               errorDetail: null,
@@ -859,7 +886,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
         dataCache.set(cacheKey, cachedData);
         set({
           contentData: cachedData.data,
-          pageStart: cachedData.data.length,
+          pageStart: cachedData.pageStart ?? cachedData.data.length,
           aggPage: category.cmsType ? (cachedData.aggPage ?? 1) : 0,
           hasMore: cachedData.hasMore,
           loading: false,
