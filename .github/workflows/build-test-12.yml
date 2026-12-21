@@ -86,7 +86,7 @@ jobs:
 
       # 缓存 Gradle 发行版与依赖（同 build-apk.yml 的 M5 修复）。
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # 唯一一次 prebuild：`yarn build` 内部也会 prebuild（且带 --clean），
       # 旧流程先单独跑 `yarn prebuild` 再跑 `yarn build`，第一次 prebuild
