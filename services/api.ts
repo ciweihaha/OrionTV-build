@@ -185,6 +185,116 @@ export interface ServerConfig {
   StorageType: "localstorage" | "redis" | string;
 }
 
+// --- 服务端列表脏数据清洗（第 11 轮）---
+// 此前只校验了 results/list 是不是数组，条目本身原样透传：null 条目、
+// 缺 id/title、字段类型错（poster=null、year=数字、episodes 非数组）
+// 会直达渲染层——搜索页 item.id.toString()、详情页 r.episodes、首页
+// mapAggItem/item.title 都会 TypeError，应用无 ErrorBoundary 即白屏。
+// 在 API 边界统一清洗，下游只见干净条目（与存储/缓存脏数据同款做法）。
+const MAX_SEARCH_RESULTS = 1000;
+const MAX_EPISODES_PER_RESULT = 2000;
+const MAX_RESOURCES = 500;
+const MAX_LIST_ITEMS = 1000;
+
+const asString = (v: unknown): string =>
+  typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : "";
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+function sanitizeSearchResults(raw: unknown): SearchResult[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SearchResult[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_SEARCH_RESULTS) break;
+    if (!isRecord(item)) continue;
+    const title = asString(item.title).trim();
+    const id = typeof item.id === "number" ? item.id : Number(item.id);
+    // 无标题或 id 不是有限数字的条目渲染/跳转都用不了，直接丢弃
+    if (!title || !Number.isFinite(id)) continue;
+    const episodes = Array.isArray(item.episodes)
+      ? item.episodes
+          .filter((e): e is string => typeof e === "string" && e.trim().length > 0)
+          .slice(0, MAX_EPISODES_PER_RESULT)
+      : [];
+    out.push({
+      ...(item as unknown as SearchResult),
+      id,
+      title,
+      poster: asString(item.poster),
+      episodes,
+      source: asString(item.source),
+      source_name: asString(item.source_name),
+      year: asString(item.year),
+      ...(item.class !== undefined ? { class: asString(item.class) } : {}),
+      ...(item.desc !== undefined ? { desc: asString(item.desc) } : {}),
+      ...(item.type_name !== undefined ? { type_name: asString(item.type_name) } : {}),
+    });
+  }
+  return out;
+}
+
+function sanitizeResources(raw: unknown): ApiSite[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ApiSite[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_RESOURCES) break;
+    if (!isRecord(item)) continue;
+    const key = asString(item.key).trim();
+    // 无 key 的源没法搜；同 key 重复会让详情页对同一源重复扇出搜索
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      key,
+      api: asString(item.api),
+      name: asString(item.name),
+      ...(item.detail !== undefined ? { detail: asString(item.detail) } : {}),
+    });
+  }
+  return out;
+}
+
+function sanitizeAggItems(raw: unknown): AggVideoItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AggVideoItem[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_LIST_ITEMS) break;
+    if (!isRecord(item)) continue;
+    out.push({
+      ...(item as unknown as AggVideoItem),
+      vod_id: asString(item.vod_id),
+      vod_name: asString(item.vod_name),
+      vod_pic: asString(item.vod_pic),
+      ...(item.vod_year !== undefined ? { vod_year: asString(item.vod_year) } : {}),
+      ...(item.vod_area !== undefined ? { vod_area: asString(item.vod_area) } : {}),
+      ...(item.vod_lang !== undefined ? { vod_lang: asString(item.vod_lang) } : {}),
+      ...(item.vod_class !== undefined ? { vod_class: asString(item.vod_class) } : {}),
+      ...(item.vod_douban_score !== undefined
+        ? { vod_douban_score: asString(item.vod_douban_score) }
+        : {}),
+      ...(item.vod_remarks !== undefined ? { vod_remarks: asString(item.vod_remarks) } : {}),
+      ...(item.type_name !== undefined ? { type_name: asString(item.type_name) } : {}),
+    });
+  }
+  return out;
+}
+
+function sanitizeDoubanItems(raw: unknown): DoubanItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DoubanItem[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_LIST_ITEMS) break;
+    if (!isRecord(item)) continue;
+    out.push({
+      title: asString(item.title),
+      poster: asString(item.poster),
+      ...(item.rate !== undefined ? { rate: asString(item.rate) } : {}),
+    });
+  }
+  return out;
+}
+
 export class API {
   public baseURL: string = "";
 
@@ -655,6 +765,11 @@ export class API {
       hostname = new URL(imageUrl).hostname.toLowerCase();
     } catch {
       result = { uri: imageUrl };
+      // 无效 URL 分支原来绕过容量上限直接 set，脏海报地址多时缓存无界增长
+      if (imageSourceCache.size >= IMAGE_SOURCE_CACHE_MAX) {
+        const oldest = imageSourceCache.keys().next().value;
+        if (oldest !== undefined) imageSourceCache.delete(oldest);
+      }
       imageSourceCache.set(imageUrl, result);
       return result;
     }
@@ -663,7 +778,11 @@ export class API {
     } else {
       result = { uri: imageUrl };
     }
-    if (imageSourceCache.size >= IMAGE_SOURCE_CACHE_MAX) imageSourceCache.clear();
+    // 只淘汰最旧一条，不整表清空（清空调会让全部海报下次重解析）
+    if (imageSourceCache.size >= IMAGE_SOURCE_CACHE_MAX) {
+      const oldest = imageSourceCache.keys().next().value;
+      if (oldest !== undefined) imageSourceCache.delete(oldest);
+    }
     imageSourceCache.set(imageUrl, result);
     return result;
   }
@@ -677,7 +796,13 @@ export class API {
   ): Promise<DoubanResponse> {
     const url = `/api/douban?type=${type}&tag=${encodeURIComponent(tag)}&pageSize=${pageSize}&pageStart=${pageStart}`;
     const response = await this._fetch(url, { signal });
-    return this.readJsonLimited(response, API.DEFAULT_TIMEOUT, signal, "douban");
+    const data = await this.readJsonLimited(response, API.DEFAULT_TIMEOUT, signal, "douban");
+    // list 条目清洗（null/类型错不透传到首页 map）；list 非数组时原样
+    // 保留，homeStore 的 DOUBAN_INVALID_RESPONSE 校验语义不变
+    if (data && Array.isArray(data.list)) {
+      data.list = sanitizeDoubanItems(data.list);
+    }
+    return data;
   }
 
   /**
@@ -764,6 +889,9 @@ export class API {
         if (!data || data.code !== 1 || !Array.isArray(data.list)) {
           throw new Error("AGG_INVALID_RESPONSE");
         }
+        // list 条目清洗：null/非对象丢弃、字段归一化为字符串，
+        // 首页 mapAggItem 不再对脏条目 TypeError
+        data.list = sanitizeAggItems(data.list);
         // filters 线上是按分类 id 分组的对象，不是数组：这里归一化，
         // 下游 filterServerReliableGroups 才能安全 .filter。
         if (data.filters !== undefined) {
@@ -804,8 +932,7 @@ export class API {
     const data = await this.readJsonLimited(response, API.SEARCH_TIMEOUT, signal, "search");
     // 服务端异常时可能返回不含 results 的对象：调用方直接 .length 会抛 TypeError，
     // 只能看到一条无意义的错误；缺字段就当空结果（与 searchVideo 第 44 轮同处修法）
-    const results = Array.isArray(data?.results) ? data.results : [];
-    return { results };
+    return { results: sanitizeSearchResults(data?.results) };
   }
 
   async searchVideo(query: string, resourceId: string, signal?: AbortSignal): Promise<{ results: SearchResult[] }> {
@@ -814,17 +941,15 @@ export class API {
     // 空响应体时 readJsonLimited 返回 null：直接解构会抛 TypeError，
     // 先取 data 再判空（与 searchVideos 同处修法）。
     const data = await this.readJsonLimited(response, API.DEFAULT_TIMEOUT, signal, "search");
-    const results = data?.results;
     // 服务端异常时可能返回不含 results 的对象：直接 .filter 会抛 TypeError，
-    // 调用方只能看到一条无意义的错误；缺字段就当空结果
-    const list = Array.isArray(results) ? results : [];
+    // 调用方只能看到一条无意义的错误；缺字段就当空结果。条目本身同样
+    // 清洗（null 条目原来在下面 item.title 处抛 TypeError）
+    const list = sanitizeSearchResults(data?.results);
     // 模糊匹配：归一化后比较（去空格、转小写），避免标题多一个符号就丢结果
     const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, "");
     const normalizedQuery = normalize(query);
     return {
-      results: (list as SearchResult[]).filter((item: SearchResult) =>
-        item.title && normalize(item.title).includes(normalizedQuery)
-      ),
+      results: list.filter((item) => normalize(item.title).includes(normalizedQuery)),
     };
   }
 
@@ -851,7 +976,10 @@ export class API {
         const response = await this._fetch(url, { signal });
         // 空响应体时 readJsonLimited 返回 null：调用方直接 .length 会抛
         // TypeError，缺数据时当空列表（与 searchVideos 同处修法）。
-        return (await this.readJsonLimited(response, API.DEFAULT_TIMEOUT, signal, "resources")) ?? [];
+        // 非数组/脏条目/同 key 重复都在边界清洗，详情页扇出搜索只见干净源列表
+        return sanitizeResources(
+          await this.readJsonLimited(response, API.DEFAULT_TIMEOUT, signal, "resources"),
+        );
       } catch (e) {
         lastError = e;
         // 调用方取消不重试；只有超时（连接超时 REQUEST_TIMEOUT / 体读取超时
