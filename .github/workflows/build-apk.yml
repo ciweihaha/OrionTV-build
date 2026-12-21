@@ -70,7 +70,7 @@ jobs:
 
       # M5：缓存 Gradle 发行版与依赖（此前只缓存 yarn，每次重下全部依赖）。
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # M1：发版时以 package.json 为准，把版本号与 versionCode 同步进 app.json
       # （只改 runner 内文件，不提交），防止提交时忘了同步导致 APK 版本号漂移。
