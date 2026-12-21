@@ -101,7 +101,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.13",
+    "@babel/core": "^7.29.20",
     "@react-native-tvos/config-tv": "^0.1.7",
     "@react-native/jest-preset": "^0.88.1",
     "@types/jest": "^30.0.0",
