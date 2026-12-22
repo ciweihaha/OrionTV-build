@@ -47,7 +47,7 @@
       "typedRoutes": true
     },
     "name": "OrionTV",
-    "version": "1.7.22",
+    "version": "1.7.23",
     "slug": "OrionTV",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
@@ -57,7 +57,7 @@
     ],
     "android": {
       "package": "com.oriontv",
-      "versionCode": 10722,
+      "versionCode": 10723,
       "usesCleartextTraffic": true,
       "hardwareAcceleration": true,
       "icon": "./assets/images/icon.png",
