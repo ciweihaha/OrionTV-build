@@ -31,7 +31,7 @@ let seekTargetMillis: number | null = null;
  * 两次并发会选到同一个备用源、重复 setDetail；只处理第一次。
  * （模块级变量：换源是进程内全局互斥，用 store 字段还要多一次 set 触发订阅。）
  */
-let handlingErrorUrl: string | null = null;
+let handlingErrorUrl: string | null = null; // 保存“加载代次 + URL”，避免旧请求清理新一代的错误锁
 
 interface Episode {
   url: string;
@@ -647,8 +647,11 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     const perfStart = performance.now();
     logger.error(`[VIDEO_ERROR] Handling ${errorType} error for URL: ${failedUrl}`);
 
-    // 同一 URL 的错误可能由 error 事件和加载超时同时触发：只处理第一次
-    if (handlingErrorUrl === failedUrl) {
+    // 同一加载代次的同一 URL 错误可能由 error 事件和加载超时同时触发：只处理第一次。
+    // 把代次纳入 key，避免旧视频的未完成错误处理阻塞新视频（即使 URL 恰好相同）。
+    const seq = loadVideoSeq;
+    const handlingKey = `${seq}:${failedUrl}`;
+    if (handlingErrorUrl === handlingKey) {
       logger.warn(`[VIDEO_ERROR] Duplicate error for URL, already handling: ${failedUrl.substring(0, 100)}`);
       return;
     }
@@ -659,12 +662,11 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       logger.warn(`[VIDEO_ERROR] Stale error for URL ${failedUrl.substring(0, 100)}, current episode is different, ignoring`);
       return;
     }
-    handlingErrorUrl = failedUrl;
+    handlingErrorUrl = handlingKey;
 
     // 代次校验：下面的 setDetail 内含收藏检查（API 路径是网络请求，窗口
     // 可达数秒），期间用户可能已退出并打开另一个视频。await 后代次变了
     // 说明已不是这个视频，迟到的回落必须作废（与 loadVideo 同一思路）。
-    const seq = loadVideoSeq;
 
     const detailStoreState = useDetailStore.getState();
     const { detail } = detailStoreState;
@@ -673,7 +675,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!detail) {
       logger.error(`[VIDEO_ERROR] Cannot fallback - no detail available`);
       set({ isLoading: false });
-      handlingErrorUrl = null;
+      if (handlingErrorUrl === handlingKey) handlingErrorUrl = null;
       return;
     }
     
@@ -693,7 +695,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         text2: "所有播放源都不可用，请稍后重试" 
       });
       set({ isLoading: false });
-      handlingErrorUrl = null;
+      if (handlingErrorUrl === handlingKey) handlingErrorUrl = null;
       return;
     }
     
@@ -707,7 +709,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       // episodes、不弹 Toast，否则 B 正在播的剧集列表被换成 A 的
       if (seq !== loadVideoSeq) {
         logger.info(`[VIDEO_ERROR] Fallback superseded (new video loaded), ignoring`);
-        handlingErrorUrl = null;
+        if (handlingErrorUrl === handlingKey) handlingErrorUrl = null;
         return;
       }
 
@@ -723,7 +725,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       const currentUrlAfterAwait = selectCurrentEpisode(get())?.url;
       if (currentUrlAfterAwait && currentUrlAfterAwait !== failedUrl) {
         logger.info(`[VIDEO_ERROR] Episode changed during fallback (now ${currentUrlAfterAwait.substring(0, 100)}), ignoring`);
-        handlingErrorUrl = null;
+        if (handlingErrorUrl === handlingKey) handlingErrorUrl = null;
         return;
       }
 
@@ -761,9 +763,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     } catch (error) {
       logger.error(`[VIDEO_ERROR] Failed to switch to fallback source:`, error);
-      set({ isLoading: false });
+      // 旧视频的备用源失败不能清掉新视频的加载状态。
+      if (seq === loadVideoSeq) set({ isLoading: false });
     }
-    handlingErrorUrl = null;
+    if (handlingErrorUrl === handlingKey) handlingErrorUrl = null;
   },
 }));
 
