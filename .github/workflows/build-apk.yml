@@ -144,7 +144,7 @@ jobs:
         # 不得覆盖已发布 Release——action-gh-release 会更新同 tag 的 Release
         # 并替换附件、重置正文，会抹掉人工补的“已装旧版需先卸载再安装”警告。
         if: github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ steps.package-version.outputs.version }}
           name: Release v${{ steps.package-version.outputs.version }}
