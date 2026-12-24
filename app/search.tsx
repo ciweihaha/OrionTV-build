@@ -23,13 +23,14 @@ import { DeviceUtils } from "@/utils/DeviceUtils";
 import { Logger } from '@/utils/Logger';
 import { PinyinKeyboard } from "@/components/PinyinKeyboard";
 import { commitFirstCandidate } from "@/utils/pinyinInput";
+import { createSearchResultCache } from "@/utils/searchResultCache";
 
 const logger = Logger.withTag('SearchScreen');
 
-// 搜索结果短 TTL 内存缓存：同一关键词 5 分钟内重复搜直接返回，不再扇出全部源
-const SEARCH_RESULT_CACHE_TTL_MS = 5 * 60 * 1000;
-const SEARCH_RESULT_CACHE_MAX = 50;
-const searchResultCache = new Map<string, { at: number; results: SearchResult[] }>();
+// 搜索结果短 TTL 内存缓存：同一服务器同一关键词 5 分钟内重复搜直接返回，
+// 不再扇出全部源。键带服务器地址（见 utils/searchResultCache）：换服务器
+// 后不串旧服务器结果。
+const searchResultCache = createSearchResultCache<SearchResult>(5 * 60 * 1000, 50);
 
 export default function SearchScreen() {
   const [keyword, setKeyword] = useState("");
@@ -114,11 +115,13 @@ export default function SearchScreen() {
         const controller = new AbortController();
         searchAbortController.current = controller;
         const seq = ++searchSeqRef.current;
-        // 缓存命中：同一关键词 5 分钟内重复搜，直接用上次结果，不再扇出全部源
-        const normalizedTerm = term.trim().toLowerCase();
-        const cachedEntry = searchResultCache.get(normalizedTerm);
-        if (cachedEntry && Date.now() - cachedEntry.at < SEARCH_RESULT_CACHE_TTL_MS) {
-          setResults(cachedEntry.results);
+        // 缓存命中：同一服务器同一关键词 5 分钟内重复搜，直接用上次结果，
+        // 不再扇出全部源。服务器地址在发起搜索时定格：搜索途中换了服务器，
+        // 结果仍记在旧服务器名下，不污染新服务器的缓存。
+        const serverKey = api.baseURL;
+        const cachedResults = searchResultCache.get(serverKey, term);
+        if (cachedResults) {
+          setResults(cachedResults);
           setError(null);
           setLoading(false);
           recordSearchHistory(term);
@@ -134,12 +137,7 @@ export default function SearchScreen() {
           if (seq !== searchSeqRef.current) return;
           if (response.results.length > 0) {
             setResults(response.results);
-            // 记入缓存：Map 按插入顺序排，最老的一条先淘汰
-            if (searchResultCache.size >= SEARCH_RESULT_CACHE_MAX) {
-              const oldest = searchResultCache.keys().next().value;
-              if (oldest !== undefined) searchResultCache.delete(oldest);
-            }
-            searchResultCache.set(normalizedTerm, { at: Date.now(), results: response.results });
+            searchResultCache.set(serverKey, term, response.results);
             // 搜索成功后记录历史（V1.5）
             recordSearchHistory(term);
           } else {
