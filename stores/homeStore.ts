@@ -178,14 +178,21 @@ const CACHE_EXPIRE_TIME = 5 * 60 * 1000; // 5分钟过期
 const MAX_CACHE_SIZE = 10; // 最大缓存容量
 const MAX_ITEMS_PER_CACHE = 40; // 每个缓存最大条目数
 
-const getCacheKey = (category: Category, filters?: AggFilters) => {
+const getCacheKey = (category: Category, filters?: AggFilters, serverKey?: string) => {
   if (category.cmsType) {
     // CMS 缓存键必须含全部筛选值：否则切筛选后命中无筛选的旧缓存，
-    // 列表还是没筛过的数据。
+    // 列表还是没筛过的数据。CMS 走固定 agg 地址，与用户服务器无关，
+    // 键里不带服务器，换 MoonTV 服务器不白白失效 CMS 缓存。
     const f = filters || EMPTY_AGG_FILTERS;
     return `cms-${category.cmsType}-${category.title}-a=${f.area}|y=${f.year}|l=${f.lang}|o=${f.order}`;
   }
-  return `${category.type || 'unknown'}-${category.title}-${category.tag || ''}`;
+  // 豆瓣分类走用户 MoonTV 服务器的 /api/douban：键必须带服务器地址，
+  // 否则换服务器后 5 分钟内命中旧服务器缓存，显示旧数据、点详情又按
+  // 新服务器搜，对不上（第 15 轮，与第 14 轮搜索缓存同类问题）。
+  // serverKey 由调用方在发起加载时定格，加载途中换服务器结果仍记在
+  // 旧服务器名下；不传时取当前地址（查缓存/切分类路径）。
+  const server = serverKey ?? api.baseURL ?? "";
+  return `${server}|${category.type || 'unknown'}-${category.title}-${category.tag || ''}`;
 };
 
 // 把 4 组筛选值拼成一个比对键（供 isStale / activeLoad 判断用）。
@@ -401,9 +408,14 @@ const useHomeStore = create<HomeState>((set, get) => ({
     // 本次加载归属的筛选值：每次 await 之后连同分类一起校验，
     // 筛选变了就丢弃结果，不再写 store（与切分类同理）。
     const loadFilters = aggFilters;
+    // 本次加载归属的服务器：豆瓣/最近播放数据来自用户服务器，加载途中
+    // 换了服务器，旧结果写上屏就是串数据，按过期丢弃。CMS 走固定 agg，
+    // 与服务器无关，不因换服务器丢弃（丢了屏上只剩空态、没人重拉）。
+    const loadServerKey = api.baseURL ?? "";
     const isStale = () =>
       get().selectedCategory !== loadCategory ||
-      filtersKey(get().aggFilters) !== filtersKey(loadFilters);
+      filtersKey(get().aggFilters) !== filtersKey(loadFilters) ||
+      (!loadCategory.cmsType && (api.baseURL ?? "") !== loadServerKey);
     activeLoadCategory = selectedCategory;
     activeLoadFiltersKey = filtersKey(loadFilters);
     // 取消上一次加载的请求（同分类重复加载已被上面的 guard 拦下，走到这里
@@ -584,7 +596,11 @@ const useHomeStore = create<HomeState>((set, get) => ({
               dataCache.delete(key);
             }
           }
-          if (dataCache.size >= MAX_CACHE_SIZE) {
+          // 刷新已有键（重试/后台刷新重写首屏）不淘汰其它条目：
+          // 先删旧键再写还顺带把该键移到 LRU 末尾。
+          if (dataCache.has(cacheKey)) {
+            dataCache.delete(cacheKey);
+          } else if (dataCache.size >= MAX_CACHE_SIZE) {
             const oldestKey = Array.from(dataCache.keys())[0];
             dataCache.delete(oldestKey);
           }
@@ -679,7 +695,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
         })) as RowItem[];
         const newItems = dedupeRowItemsByTitle(rawItems);
 
-        const cacheKey = getCacheKey(selectedCategory);
+        const cacheKey = getCacheKey(selectedCategory, undefined, loadServerKey);
 
         if (pageStart === 0) {
           // 清理过期缓存
@@ -690,7 +706,11 @@ const useHomeStore = create<HomeState>((set, get) => ({
           }
 
           // 如果缓存太大，删除最旧的项
-          if (dataCache.size >= MAX_CACHE_SIZE) {
+          // 刷新已有键（重试/后台刷新重写首屏）不淘汰其它条目：
+          // 先删旧键再写还顺带把该键移到 LRU 末尾。
+          if (dataCache.has(cacheKey)) {
+            dataCache.delete(cacheKey);
+          } else if (dataCache.size >= MAX_CACHE_SIZE) {
             const oldestKey = Array.from(dataCache.keys())[0];
             dataCache.delete(oldestKey);
           }
