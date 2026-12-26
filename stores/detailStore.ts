@@ -11,7 +11,9 @@ const logger = Logger.withTag('DetailStore');
 /** 标准搜索与 m3u8 清晰度检测的并发上限：启用源多时全部并行会瞬间打爆服务端/占满连接池 */
 const SEARCH_CONCURRENCY_LIMIT = 5;
 
-// 正在测清晰度的源：用户连续点选同一源时只发一次请求，测完/失败/取消后清掉
+// 正在测清晰度的目标：用户连续点选同一源时只发一次请求，测完/失败/取消后清掉。
+// 键必须带第一集地址：只按源名去重时，换一部片（源名相同）旧探测还没结束，
+// 新片的探测会被误挡，清晰度角标永远不出现（第 16 轮）。
 const probingSources = new Set<string>();
 
 /**
@@ -473,13 +475,17 @@ const useDetailStore = create<DetailState>((set, get) => ({
     const target = searchResults.find((r) => r.source === source);
     // 已测过、无剧集、或正在测（重复点选）都不再发请求
     if (!target || target.resolution || !target.episodes || target.episodes.length === 0) return;
-    if (probingSources.has(source)) return;
-    probingSources.add(source);
+    const probeKey = `${source}\n${target.episodes[0]}`;
+    if (probingSources.has(probeKey)) return;
+    probingSources.add(probeKey);
     const signal = controller?.signal;
     try {
       const resolution = await getResolutionFromM3U8(target.episodes[0], signal);
-      // 换详情/离页后不再往新 init 的 state 里写
+      // 换详情/离页后不再往新 init 的 state 里写；同源换片时第一集地址
+      // 不同，旧结果也不能写到新片上（与去重键同一身份）
       if (signal?.aborted || !resolution) return;
+      const current = get().searchResults.find((r) => r.source === source);
+      if (!current || current.episodes?.[0] !== target.episodes[0]) return;
       set((state) => ({
         searchResults: state.searchResults.map((r) =>
           r.source === source ? { ...r, resolution } : r
@@ -493,7 +499,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
         logger.info(`Failed to get resolution for ${target.source_name}`, e);
       }
     } finally {
-      probingSources.delete(source);
+      probingSources.delete(probeKey);
     }
   },
 

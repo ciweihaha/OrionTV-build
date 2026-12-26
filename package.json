@@ -2,7 +2,7 @@
   "name": "OrionTV",
   "private": true,
   "main": "expo-router/entry",
-  "version": "1.7.26",
+  "version": "1.7.27",
   "license": "MIT",
   "scripts": {
     "start": "EXPO_TV=1 expo start",
