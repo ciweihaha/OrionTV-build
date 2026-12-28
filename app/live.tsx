@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { View, FlatList, ScrollView, StyleSheet, ActivityIndicator, BackHandler, useTVEventHandler, Text, TouchableOpacity } from "react-native";
+import { View, FlatList, ScrollView, StyleSheet, ActivityIndicator, BackHandler, useTVEventHandler, Text, TouchableOpacity, TVFocusGuideView } from "react-native";
 import type { TVRemoteEvent, ScrollViewInstance } from "react-native";
 import { useRouter } from "expo-router";
 import LivePlayer from "@/components/LivePlayer";
@@ -98,6 +98,8 @@ interface ChannelCardProps {
   onFocusCard: (channel: Channel, isFavRow: boolean) => void;
   /** 仅当前台（所属分组行）传入：面板打开时显式 focus() 把光标落到它身上 */
   cardRef?: React.Ref<any>;
+  /** 节目单弹窗打开时传 false：面板在弹窗背后不可聚焦，焦点不出弹窗 */
+  focusable?: boolean;
 }
 
 // 频道卡片（memo，模块级）：面板每次焦点移动都重渲染，旧版 renderChannelCard
@@ -115,16 +117,18 @@ const ChannelCard = React.memo(function ChannelCard({
   onToggleFav,
   onFocusCard,
   cardRef,
+  focusable = true,
 }: ChannelCardProps) {
   return (
     <TouchableOpacity
       ref={cardRef}
+      focusable={focusable}
       onPress={() => onSelect(item)}
       onLongPress={() => onToggleFav(item)}
       onFocus={() => onFocusCard(item, isFavRow)}
       // 当前台同时在收藏行和所属分组行出现：首选焦点只给所属分组那张卡，
       // 否则两张卡都抢焦点，落点不确定
-      hasTVPreferredFocus={isCurrent && !isFavRow}
+      hasTVPreferredFocus={focusable && isCurrent && !isFavRow}
       activeOpacity={0.8}
       style={[
         styles.channelCard,
@@ -231,11 +235,14 @@ export default function LiveScreen() {
   const reservationsRef = useRef<LiveReservation[]>([]);   // 定时检查闭包内读最新预约表
   const reservationReminderRef = useRef<typeof reservationReminder>(null); // 同上：提醒开着不重复弹
   const reminderGotoRef = useRef<any>(null);               // 提醒“立即前往”按钮（显式聚焦）
+  const epgPreferredRowRef = useRef<any>(null);            // 节目单首选行（正在播/首行，显式聚焦）
+  const epgFocusedIndexRef = useRef<number | null>(null);  // 节目单焦点行（定时落焦闭包读最新值）
 
   useEffect(() => { channelsRef.current = channels; }, [channels]);
   useEffect(() => { reservationsRef.current = reservations; }, [reservations]);
   useEffect(() => { reservationReminderRef.current = reservationReminder; }, [reservationReminder]);
   useEffect(() => { currentChannelIndexRef.current = currentChannelIndex; }, [currentChannelIndex]);
+  useEffect(() => { epgFocusedIndexRef.current = epgFocusedIndex; }, [epgFocusedIndex]);
   useEffect(() => { focusedChannelRef.current = focusedChannel; }, [focusedChannel]);
 
   // 时钟：30 秒刷新一次（右上角时间 + 节目进度）
@@ -810,6 +817,34 @@ export default function LiveScreen() {
     return () => clearTimeout(id);
   }, [reservationReminder, deviceType]);
 
+  // 节目单弹窗打开/左右切台后遥控焦点显式落首选行（正在播，无则首行）：
+  // 只靠 hasTVPreferredFocus 时焦点已在面板卡片上，新挂载的行抢不到
+  // （与选台光标/提醒按钮同坑，那两处都已显式 focus()，节目单漏了——
+  // 用户反馈“预约那块光标聚焦不了”即此因）。节目单晚到（打开时为空、
+  // EPG 随后才到）时 programmes 长度变化重跑补落；用户已在弹窗内移动
+  // 光标（epgFocusedIndex 非空）则不抢。两次尝试兜 FlatList 首帧未挂载。
+  const epgProgrammeCount = epgDialogChannel
+    ? (findEpgForChannel(epg, epgDialogChannel.tvgId, epgDialogChannel.name)?.programmes.length ?? 0)
+    : 0;
+  useEffect(() => {
+    if (!epgDialogChannel || deviceType !== 'tv' || epgProgrammeCount === 0) return;
+    const timers = [120, 400].map((ms) => setTimeout(() => {
+      if (epgFocusedIndexRef.current == null) epgPreferredRowRef.current?.focus();
+    }, ms));
+    return () => timers.forEach(clearTimeout);
+  }, [epgDialogChannel, deviceType, epgProgrammeCount]);
+
+  // 节目单关闭后焦点回面板当前台卡：弹窗行卸载后焦点无处落，
+  // 面板打开 effect（key 只有 isPanelVisible）不会重跑补落。
+  const prevEpgDialogRef = useRef<Channel | null>(null);
+  useEffect(() => {
+    const wasOpen = prevEpgDialogRef.current != null;
+    prevEpgDialogRef.current = epgDialogChannel;
+    if (!wasOpen || epgDialogChannel || !isPanelVisible || deviceType !== 'tv') return;
+    const id = setTimeout(() => currentCardRef.current?.focus(), 120);
+    return () => clearTimeout(id);
+  }, [epgDialogChannel, isPanelVisible, deviceType]);
+
   const handleReminderGoto = useCallback(() => {
     const target = reservationReminder?.reservation;
     setReservationReminder(null);
@@ -977,6 +1012,7 @@ export default function LiveScreen() {
     return (
       <TouchableOpacity
         activeOpacity={0.8}
+        focusable={!epgDialogChannel}
         onPress={() => {
           setEpgDialogChannel(currentChannel);
           setEpgFocusedIndex(null);
@@ -1035,9 +1071,10 @@ export default function LiveScreen() {
         onToggleFav={toggleFavChannelItem}
         onFocusCard={handleFocusCard}
         cardRef={currentChannel?.id === item.id && !isFavRow ? currentCardRef : undefined}
+        focusable={!epgDialogChannel}
       />
     );
-  }, [currentChannel, focusedChannel, focusedIsFavRow, favUrlSet, epgNowById, dynamicStyles, handleSelectChannel, toggleFavChannelItem, handleFocusCard]);
+  }, [currentChannel, focusedChannel, focusedIsFavRow, favUrlSet, epgNowById, dynamicStyles, handleSelectChannel, toggleFavChannelItem, handleFocusCard, epgDialogChannel]);
 
   // ---------- 渲染：频道面板（天光云影新面板同款） ----------
   // 全屏半透明遮罩；右上角台号 + 日期时间；底部当前频道信息 +
@@ -1142,7 +1179,14 @@ export default function LiveScreen() {
           onPress={closeEpgDialog}
           style={dynamicStyles.panelBackdrop}
         />
-        <View style={dynamicStyles.dialogBox}>
+        <TVFocusGuideView
+          style={dynamicStyles.dialogBox}
+          autoFocus
+          trapFocusUp
+          trapFocusDown
+          trapFocusLeft
+          trapFocusRight
+        >
           <Text style={dynamicStyles.dialogTitle} numberOfLines={1}>
             {`${dialogIndex >= 0 ? channelNoText(dialogIndex) : ""} ${epgDialogChannel.name}`}
           </Text>
@@ -1171,8 +1215,11 @@ export default function LiveScreen() {
                   startAt: item.startAt,
                   endAt: item.endAt,
                 });
+                const isPreferredRow = isCurrent || (currentProgIndex < 0 && index === 0);
                 return (
                   <TouchableOpacity
+                    ref={isPreferredRow ? epgPreferredRowRef : undefined}
+                    focusable
                     onPress={() => handleEpgProgrammePress(epgDialogChannel, item)}
                     onFocus={() => {
                       setEpgFocusedIndex(index);
@@ -1184,7 +1231,7 @@ export default function LiveScreen() {
                     }}
                     // 没有“正在播”的节目时（EPG 不覆盖当前时刻），焦点落第一行：
                     // 否则没有任何一行有首选焦点，电视上弹窗打开后焦点无处落
-                    hasTVPreferredFocus={isCurrent || (currentProgIndex < 0 && index === 0)}
+                    hasTVPreferredFocus={isPreferredRow}
                     activeOpacity={0.8}
                     style={[
                       dynamicStyles.dialogRow,
@@ -1238,7 +1285,7 @@ export default function LiveScreen() {
               ? "上下选节目 · OK 预约/取消未来节目 · 左右切换频道 · 返回关闭"
               : "点未来节目预约/取消 · 点正在播节目切台 · 点空白处关闭"}
           </Text>
-        </View>
+        </TVFocusGuideView>
       </View>
     );
   };
@@ -1250,7 +1297,14 @@ export default function LiveScreen() {
     const { reservation, started } = reservationReminder;
     return (
       <View style={dynamicStyles.dialogOverlay}>
-        <View style={dynamicStyles.reminderBox}>
+        <TVFocusGuideView
+          style={dynamicStyles.reminderBox}
+          autoFocus
+          trapFocusUp
+          trapFocusDown
+          trapFocusLeft
+          trapFocusRight
+        >
           <Text style={dynamicStyles.reminderTitle}>
             {started ? "预约节目已开始" : "预约节目即将开始"}
           </Text>
@@ -1296,7 +1350,7 @@ export default function LiveScreen() {
           <Text style={dynamicStyles.dialogHint}>
             {deviceType === 'tv' ? "左右选按钮 · OK 确认 · 返回忽略" : "点“立即前往”切到该频道"}
           </Text>
-        </View>
+        </TVFocusGuideView>
       </View>
     );
   };
