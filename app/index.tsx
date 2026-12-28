@@ -6,7 +6,7 @@ import { ThemedText } from "@/components/ThemedText";
 import { api } from "@/services/api";
 import VideoCard from "@/components/VideoCard";
 import { useFocusEffect, useRouter } from "expo-router";
-import { Search, Settings, LogOut, Heart } from "lucide-react-native";
+import { Search, Settings, LogIn, LogOut, Heart } from "lucide-react-native";
 import { StyledButton } from "@/components/StyledButton";
 import useHomeStore, { RowItem, Category } from "@/stores/homeStore";
 import useAuthStore from "@/stores/authStore";
@@ -53,7 +53,7 @@ export default function HomeScreen() {
     clearAggFilters,
     toggleFilters,
   } = useHomeStore();
-  const { isLoggedIn, logout } = useAuthStore();
+  const { isLoggedIn, logout, showLoginModal } = useAuthStore();
   const apiConfigStatus = useApiConfig();
 
   useFocusEffect(
@@ -369,9 +369,14 @@ export default function HomeScreen() {
           <StyledButton style={dynamicStyles.iconButton} onPress={() => router.push("/settings")} variant="ghost">
             <Settings color={colorScheme === "dark" ? "white" : "black"} size={24} />
           </StyledButton>
-          {isLoggedIn && (
+          {isLoggedIn ? (
             <StyledButton style={dynamicStyles.iconButton} onPress={logout} variant="ghost">
               <LogOut color={colorScheme === "dark" ? "white" : "black"} size={24} />
+            </StyledButton>
+          ) : (
+            // 登录框不自动弹（先逛逛）：未登录时给手动登录入口
+            <StyledButton style={dynamicStyles.iconButton} onPress={showLoginModal} variant="ghost">
+              <LogIn color={colorScheme === "dark" ? "white" : "black"} size={24} />
             </StyledButton>
           )}
         </View>

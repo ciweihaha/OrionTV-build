@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Modal, View, TextInput, StyleSheet, ActivityIndicator, Alert, Keyboard } from "react-native";
+import { Modal, View, TextInput, StyleSheet, ActivityIndicator, Alert, Keyboard, BackHandler } from "react-native";
 import type { TextInputInstance } from "react-native";
 import { usePathname } from "expo-router";
 import Toast from "react-native-toast-message";
@@ -94,10 +94,31 @@ const LoginModal = () => {
     };
   }, []);
 
+  // 取消/先逛逛：关框先逛，未登录不挡直播/点播；之后不自动再弹
+  // （authStore 只由 showLoginModal 手动打开），需要时点首页登录入口
+  const handleDismiss = () => {
+    Keyboard.dismiss();
+    setIsModalReady(false);
+    hideLoginModal();
+  };
+
+  // 返回键关闭：Modal 的 onRequestClose 在电视上不一定送达（焦点在
+  // 输入框/软键盘时常被吞），再挂 BackHandler 兜底；登录请求在飞时
+  // 不关，避免关框后成功 Toast/状态更新落在已离开的界面上
+  useEffect(() => {
+    if (!isLoginModalVisible || isSettingsPage) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!isLoading) handleDismiss();
+      return true;
+    });
+    return () => sub.remove();
+    // handleDismiss 只读稳定的 setter/hideLoginModal，不必入依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoginModalVisible, isSettingsPage, isLoading]);
+
   const handleLogin = async () => {
     // 登录请求在飞时再按键盘 Go（密码框 onSubmitEditing 直接调这里，
-    // 绕过按钮的 disabled={isLoading}）会并发两次 api.login，成功后
-    // 免责声明 Alert 弹两次。这里挡住重复提交。
+    // 绕过按钮的 disabled={isLoading}）会并发两次 api.login。这里挡住重复提交。
     if (isLoading) return;
     const isLocalStorage = !serverConfig || serverConfig.StorageType === "localstorage";
     if (!password || (!isLocalStorage && !username)) {
@@ -154,23 +175,10 @@ const LoginModal = () => {
 
       Toast.show({ type: "success", text1: "登录成功" });
 
-      // 在登录成功后清理状态，再显示 Alert
-      const hideAndAlert = () => {
-        hideLoginModal();
-        setIsModalReady(false);
-        Keyboard.dismiss();
-
-        setTimeout(() => {
-          Alert.alert(
-            "免责声明",
-            "本应用仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。",
-            [{ text: "确定" }]
-          );
-        }, 100);
-      };
-
-      // RN 0.88 已移除 InteractionManager：下一帧再执行（hideAndAlert 内已有 100ms 延迟兜底）
-      requestAnimationFrame(hideAndAlert);
+      // 登录成功直接关框，不再弹免责声明（打开直播/登录后都被声明挡一次）
+      hideLoginModal();
+      setIsModalReady(false);
+      Keyboard.dismiss();
 
     } catch (error) {
       Toast.show({
@@ -193,7 +201,7 @@ const LoginModal = () => {
       transparent={true}
       visible={isLoginModalVisible && !isSettingsPage}
       animationType="fade"
-      onRequestClose={hideLoginModal}
+      onRequestClose={handleDismiss}
     >
       <View style={styles.overlay}>
         <ThemedView style={styles.container}>
@@ -232,6 +240,13 @@ const LoginModal = () => {
           >
             {isLoading && <ActivityIndicator color="#fff" />}
           </StyledButton>
+          <StyledButton
+            text="取消，先逛逛"
+            variant="ghost"
+            onPress={handleDismiss}
+            disabled={isLoading}
+            style={styles.dismissButton}
+          />
         </ThemedView>
       </View>
     </Modal>
@@ -278,6 +293,11 @@ const styles = StyleSheet.create({
   button: {
     width: "100%",
     height: 50,
+  },
+  dismissButton: {
+    width: "100%",
+    height: 50,
+    marginTop: 12,
   },
 });
 

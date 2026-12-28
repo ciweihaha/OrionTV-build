@@ -190,7 +190,7 @@ function mockFetchResponse(status: number, textBody: string, contentLength?: str
   } as unknown as Response;
 }
 
-describe("UpdateService.checkVersion 确定性错误不重试（第 4 轮）", () => {
+describe("UpdateService.checkVersion 确定性错误只切备源一次（第 4 轮，1.7.30 备源）", () => {
   let fetchMock: jest.Mock;
 
   beforeEach(() => {
@@ -204,22 +204,22 @@ describe("UpdateService.checkVersion 确定性错误不重试（第 4 轮）", (
     jest.restoreAllMocks();
   });
 
-  it("版本文件缺 version 字段：一次即抛，不重试 3 次", async () => {
+  it("版本文件缺 version 字段：主源失败切备源一次即抛，不重试 3 次", async () => {
     fetchMock.mockResolvedValue(mockFetchResponse(200, JSON.stringify({ name: "OrionTV" })));
     await expect(updateService.checkVersion()).rejects.toThrow("Invalid version info from server");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 主源+备源各一次（1.7.30）
   });
 
-  it("4xx 不重试：一次 404 直接抛", async () => {
+  it("4xx 只切备源一次：主备都 404 直接抛", async () => {
     fetchMock.mockResolvedValue(mockFetchResponse(404, "not found"));
     await expect(updateService.checkVersion()).rejects.toThrow("HTTP 404");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 主源+备源各一次（1.7.30）
   });
 
-  it("版本号格式非法不重试（第 14 轮 L10）：getDownloadUrl 抛错是确定性的", async () => {
+  it("版本号格式非法只切备源一次（第 14 轮 L10）：getDownloadUrl 抛错是确定性的", async () => {
     fetchMock.mockResolvedValue(mockFetchResponse(200, JSON.stringify({ version: "not-a-version" })));
     await expect(updateService.checkVersion()).rejects.toThrow("Invalid version format");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 主源+备源各一次（1.7.30）
   });
 
   it("静默检查失败不弹 Toast（第 16 轮 L4），手动检查失败弹 Toast", async () => {

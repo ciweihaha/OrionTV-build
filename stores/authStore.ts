@@ -30,7 +30,7 @@ interface AuthState {
   showLoginModal: () => void;
   hideLoginModal: () => void;
   checkLoginStatus: (apiBaseUrl?: string) => Promise<void>;
-  // 用已保存的用户名/密码自动重连会话；失败才弹登录框。
+  // 用已保存的用户名/密码自动重连会话；失败不弹登录框（登录框只由用户手动打开）。
   restoreSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -92,18 +92,20 @@ const useAuthStore = create<AuthState>((set, get) => ({
           // 冷启动都要用户手动重输密码；无保存密码时传 undefined，等价于无参登录
           const savedCreds = await LoginCredentialsManager.get();
           const loginResult = await api.login(undefined, savedCreds?.password || undefined).catch(() => {
-            set({ isLoggedIn: false, isLoginModalVisible: true });
+            // 不自动弹登录框：未登录也能先逛（直播/点播源不依赖登录），
+            // 需要登录时用户点首页登录入口手动打开
+            set({ isLoggedIn: false });
           });
           if (loginResult && loginResult.ok) {
             set({ isLoggedIn: true });
           } else if (loginResult) {
-            // 登录接口明确返回不通过（服务器设了密码）：直接弹登录框让用户输密码，
-            // 别悄悄留在未登录状态，等首页请求 401 再弹
-            set({ isLoggedIn: false, isLoginModalVisible: true });
+            // 登录接口明确返回不通过（服务器设了密码）：不自动弹登录框，
+            // 留在未登录状态先逛；用户点首页登录入口再手动输密码
+            set({ isLoggedIn: false });
           }
         } else {
           // 非 localstorage：需要账号密码。优先用已保存凭据自动重新登录，
-          // 会话超时(401)时也能静默续期，只有重登失败才弹登录框。
+          // 会话超时(401)时也能静默续期，重登失败也不自动弹登录框。
           await get().restoreSession();
         }
       } else {
@@ -112,7 +114,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
     } catch (error) {
       logger.error("Failed to check login status:", error);
       if (error instanceof Error && error.message === "UNAUTHORIZED") {
-        // 会话已过期：用保存的凭据尝试自动重连，失败再弹登录框。
+        // 会话已过期：用保存的凭据尝试自动重连，失败不自动弹登录框。
         await get().restoreSession();
       } else {
         set({ isLoggedIn: false });
@@ -135,8 +137,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
         // 仅密码凭据也可用：localstorage 服务登录时只输密码，LoginModal 保存的
         // 是 {username: "", password}；只有用户名和密码都空才算无可用凭据
         if (!creds || (!creds.username && !creds.password)) {
-          // 无可用凭据，需要用户手动登录。
-          set({ isLoggedIn: false, isLoginModalVisible: true });
+          // 无可用凭据：不自动弹登录框，用户需要时点首页登录入口手动登录。
+          set({ isLoggedIn: false });
           return;
         }
         try {
@@ -160,16 +162,16 @@ const useAuthStore = create<AuthState>((set, get) => ({
             throw new Error("UNAUTHORIZED");
           }
         } catch (error) {
-          // 自动登录失败，仍需用户手动输入。
-          logger.warn("restoreSession auto-login failed, showing login modal.", error);
-          // 标记清除失败不能阻断弹登录框：removeItem 一抛，后面的 set 不执行，
-          // 用户处于“已登出但无入口重登”状态直到冷启动。
+          // 自动登录失败：不自动弹登录框（先逛逛），手动入口在首页。
+          logger.warn("restoreSession auto-login failed; login modal not auto-shown.", error);
+          // 标记清除失败不能阻断状态更新：removeItem 一抛，后面的 set 不执行，
+          // 登录态会残留在旧值。
           try {
             await AsyncStorage.removeItem("authCookies");
           } catch (removeError) {
             logger.warn("restoreSession failed to clear authCookies marker", removeError);
           }
-          set({ isLoggedIn: false, isLoginModalVisible: true });
+          set({ isLoggedIn: false });
         }
       })().finally(() => {
         restorePromise = null;
@@ -195,7 +197,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
     } catch (error) {
       logger.error("Failed to clear saved credentials during logout:", error);
     }
-    set({ isLoggedIn: false, isLoginModalVisible: true });
+    // 退出后不自动弹登录框：留在当前页先逛，需要时点首页登录入口
+    set({ isLoggedIn: false, isLoginModalVisible: false });
   },
 }));
 

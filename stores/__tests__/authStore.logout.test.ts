@@ -75,7 +75,7 @@ describe("authStore.logout 本地退出与远程登出解耦", () => {
     useAuthStore.setState({ isLoggedIn: true, isLoginModalVisible: false });
   });
 
-  it("远程成功：远程调用一次，凭据清除，状态更新为未登录并弹登录框", async () => {
+  it("远程成功：远程调用一次，凭据清除，状态更新为未登录且不自动弹登录框", async () => {
     apiLogoutMock.mockResolvedValue({ ok: true });
 
     await useAuthStore.getState().logout();
@@ -83,7 +83,7 @@ describe("authStore.logout 本地退出与远程登出解耦", () => {
     expect(apiLogoutMock).toHaveBeenCalledTimes(1);
     expect(clearMock).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().isLoggedIn).toBe(false);
-    expect(useAuthStore.getState().isLoginModalVisible).toBe(true);
+    expect(useAuthStore.getState().isLoginModalVisible).toBe(false); // 不自动弹登录框（先逛逛，手动入口在首页）
   });
 
   it("远程网络断开：logout 不向外抛，凭据仍清除，状态仍更新", async () => {
@@ -94,7 +94,7 @@ describe("authStore.logout 本地退出与远程登出解耦", () => {
     expect(apiLogoutMock).toHaveBeenCalledTimes(1);
     expect(clearMock).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().isLoggedIn).toBe(false);
-    expect(useAuthStore.getState().isLoginModalVisible).toBe(true);
+    expect(useAuthStore.getState().isLoginModalVisible).toBe(false); // 不自动弹登录框（先逛逛，手动入口在首页）
   });
 
   it("远程超时（AbortError）：凭据仍清除，状态仍更新", async () => {
@@ -104,7 +104,7 @@ describe("authStore.logout 本地退出与远程登出解耦", () => {
 
     expect(clearMock).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().isLoggedIn).toBe(false);
-    expect(useAuthStore.getState().isLoginModalVisible).toBe(true);
+    expect(useAuthStore.getState().isLoginModalVisible).toBe(false); // 不自动弹登录框（先逛逛，手动入口在首页）
   });
 
   it("凭据清除本身抛错：状态仍更新，logout 不向外抛", async () => {
@@ -115,6 +115,6 @@ describe("authStore.logout 本地退出与远程登出解耦", () => {
 
     expect(clearMock).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().isLoggedIn).toBe(false);
-    expect(useAuthStore.getState().isLoginModalVisible).toBe(true);
+    expect(useAuthStore.getState().isLoginModalVisible).toBe(false); // 不自动弹登录框（先逛逛，手动入口在首页）
   });
 });

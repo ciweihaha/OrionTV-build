@@ -104,6 +104,7 @@ jest.mock("@/hooks/useApiConfig", () => ({
 jest.mock("lucide-react-native", () => ({
   Search: () => null,
   Settings: () => null,
+  LogIn: () => null,
   LogOut: () => null,
   Heart: () => null,
 }));

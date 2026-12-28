@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { View, FlatList, ScrollView, StyleSheet, ActivityIndicator, BackHandler, useTVEventHandler, Text, TouchableOpacity } from "react-native";
-import type { TVRemoteEvent } from "react-native";
+import type { TVRemoteEvent, ScrollViewInstance } from "react-native";
 import { useRouter } from "expo-router";
 import LivePlayer from "@/components/LivePlayer";
 import { StyledButton } from "@/components/StyledButton";
@@ -87,6 +87,8 @@ interface ChannelCardProps {
   onSelect: (channel: Channel) => void;
   onToggleFav: (channel: Channel) => void;
   onFocusCard: (channel: Channel, isFavRow: boolean) => void;
+  /** 仅当前台（所属分组行）传入：面板打开时显式 focus() 把光标落到它身上 */
+  cardRef?: React.Ref<any>;
 }
 
 // 频道卡片（memo，模块级）：面板每次焦点移动都重渲染，旧版 renderChannelCard
@@ -103,9 +105,11 @@ const ChannelCard = React.memo(function ChannelCard({
   onSelect,
   onToggleFav,
   onFocusCard,
+  cardRef,
 }: ChannelCardProps) {
   return (
     <TouchableOpacity
+      ref={cardRef}
       onPress={() => onSelect(item)}
       onLongPress={() => onToggleFav(item)}
       onFocus={() => onFocusCard(item, isFavRow)}
@@ -196,9 +200,15 @@ export default function LiveScreen() {
   const lastChannelRestoredRef = useRef(false);            // 上次频道只恢复一次
   const channelsRef = useRef<Channel[]>([]);               // 数字换台闭包内读最新列表
   const currentChannelIndexRef = useRef(0);                // 刷新闭包内读最新序号
+  const focusedChannelRef = useRef<Channel | null>(null);  // 面板打开后判用户是否已移动光标
+  const panelScrollRef = useRef<ScrollViewInstance>(null);         // 面板纵向滚动（定位当前分组）
+  const groupOffsetRef = useRef<Map<string, number>>(new Map()); // 分组在面板内的纵向偏移
+  const rowListRefs = useRef<Map<string, FlatList<Channel>>>(new Map()); // 各分组横排列表
+  const currentCardRef = useRef<any>(null);                // 当前台卡片（显式聚焦）
 
   useEffect(() => { channelsRef.current = channels; }, [channels]);
   useEffect(() => { currentChannelIndexRef.current = currentChannelIndex; }, [currentChannelIndex]);
+  useEffect(() => { focusedChannelRef.current = focusedChannel; }, [focusedChannel]);
 
   // 时钟：30 秒刷新一次（右上角时间 + 节目进度）
   useEffect(() => {
@@ -253,9 +263,62 @@ export default function LiveScreen() {
 
   const openPanel = useCallback(() => {
     hideTempBar();
+    // 选台光标先落当前台：高亮态立刻对准正在播的台，不等原生焦点
+    // 慢慢找（hasTVPreferredFocus 在当前台不在首屏分组时常落空，
+    // 焦点会停在面板顶部当前信息或第一张卡上，看着像没光标）
+    const cur = channelsRef.current[currentChannelIndexRef.current];
+    if (cur) {
+      setFocusedChannel(cur);
+      setFocusedIsFavRow(false);
+    }
     setIsPanelVisible(true);
     pokePanelTimer();
   }, [hideTempBar, pokePanelTimer]);
+
+  // 面板打开后把当前台滚进可视区并显式聚焦：纵向滚到当前分组、
+  // 横向滚到当前台，再 focus() 当前卡。只靠 hasTVPreferredFocus 时，
+  // 当前分组在折叠下方/当前台在横排深处，卡片未挂载或不在可视区，
+  // 原生焦点落不到它身上。用户已在 220ms 内移动光标（focusedChannel
+  // 已不是当前台）则不抢焦点。
+  useEffect(() => {
+    if (!isPanelVisible) return;
+    const cur = channelsRef.current[currentChannelIndexRef.current];
+    if (!cur) return;
+    const group = cur.group || "Other";
+    const idxInGroup = channelsRef.current
+      .filter((c) => (c.group || "Other") === group)
+      .findIndex((c) => c.id === cur.id);
+    const scrollToCurrent = () => {
+      const y = groupOffsetRef.current.get(group);
+      if (y != null) {
+        panelScrollRef.current?.scrollTo({ y: Math.max(0, y - 4), animated: false });
+      }
+      if (idxInGroup > 0) {
+        try {
+          rowListRefs.current.get(group)?.scrollToIndex({
+            index: idxInGroup,
+            viewPosition: 0.5,
+            animated: false,
+          });
+        } catch {
+          // 列表尚未量好尺寸时 scrollToIndex 会抛：initialScrollIndex 已兜底定位
+        }
+      }
+    };
+    const scrollTimer = setTimeout(scrollToCurrent, 120);
+    const focusTimer = setTimeout(() => {
+      if (focusedChannelRef.current?.id !== cur.id) return; // 用户已移动光标，不抢
+      scrollToCurrent();
+      if (deviceType === 'tv') currentCardRef.current?.focus();
+    }, 220);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(focusTimer);
+    };
+    // 只在面板开关时跑：channels/currentChannelIndex 经 ref 读最新值，
+    // 入依赖会在面板打开期间换台/刷新时反复抢焦点
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPanelVisible, deviceType]);
 
   const closePanel = useCallback(() => {
     if (panelTimer.current) clearTimeout(panelTimer.current);
@@ -819,6 +882,7 @@ export default function LiveScreen() {
         onSelect={handleSelectChannel}
         onToggleFav={toggleFavChannelItem}
         onFocusCard={handleFocusCard}
+        cardRef={currentChannel?.id === item.id && !isFavRow ? currentCardRef : undefined}
       />
     );
   }, [currentChannel, focusedChannel, focusedIsFavRow, favUrlSet, epgNowById, dynamicStyles, handleSelectChannel, toggleFavChannelItem, handleFocusCard]);
@@ -849,6 +913,7 @@ export default function LiveScreen() {
             <ActivityIndicator size="large" color="#fff" style={dynamicStyles.panelLoading} />
           ) : (
             <ScrollView
+              ref={panelScrollRef}
               style={dynamicStyles.panelGroupScroll}
               showsVerticalScrollIndicator={false}
             >
@@ -856,7 +921,13 @@ export default function LiveScreen() {
                 const list = groupedChannels[group] ?? [];
                 const currentIdxInGroup = list.findIndex((c) => c.id === currentChannel?.id);
                 return (
-                  <View key={group} style={dynamicStyles.panelGroupSection}>
+                  <View
+                    key={group}
+                    style={dynamicStyles.panelGroupSection}
+                    onLayout={(e) => {
+                      groupOffsetRef.current.set(group, e.nativeEvent.layout.y);
+                    }}
+                  >
                     <View style={dynamicStyles.panelGroupHeader}>
                       <Text style={dynamicStyles.panelGroupName}>
                         {group === FAV_GROUP ? "★ 收藏" : group}
@@ -864,6 +935,10 @@ export default function LiveScreen() {
                       <Text style={dynamicStyles.panelGroupCount}>{`${list.length}个频道`}</Text>
                     </View>
                     <FlatList
+                      ref={(node) => {
+                        if (node) rowListRefs.current.set(group, node);
+                        else rowListRefs.current.delete(group);
+                      }}
                       data={list}
                       horizontal
                       showsHorizontalScrollIndicator={false}
@@ -875,6 +950,12 @@ export default function LiveScreen() {
                         offset: (cardLayout.width + cardLayout.gap) * index,
                         index,
                       })}
+                      onScrollToIndexFailed={({ index }) => {
+                        rowListRefs.current.get(group)?.scrollToOffset({
+                          offset: (cardLayout.width + cardLayout.gap) * index,
+                          animated: false,
+                        });
+                      }}
                       renderItem={({ item }) => renderChannelCard({ item, isFavRow: group === FAV_GROUP })}
                       contentContainerStyle={dynamicStyles.panelRowContent}
                     />
