@@ -4,7 +4,7 @@ import { api, PlayRecord as ApiPlayRecord, Favorite as ApiFavorite } from "./api
 import { storageConfig } from "./storageConfig";
 import { Logger } from '@/utils/Logger';
 import { DEFAULT_VOD_CONFIG_URL } from '@/utils/vodConfig';
-import { migrateLegacyDomainUrl } from '@/utils/legacyDomain';
+import { migrateLegacyDomainUrl, migrateVodConfigUrl } from '@/utils/legacyDomain';
 import { utf8ByteLength } from '../utils/utf8ByteLength';
 import type { EpgData } from "./epg";
 
@@ -30,7 +30,7 @@ export const DEFAULT_M3U_URL = "https://live.ciweihaha.dpdns.org/live.m3u";
 
 /** 内置默认点播配置（vod.json）：新装默认就填它，首页不用配服务器直接出内容。
  * 详见 utils/vodConfig.ts（这里重导出，调用方沿用 storage 的导出习惯）。 */
-export { DEFAULT_VOD_CONFIG_URL } from "@/utils/vodConfig";
+export { DEFAULT_VOD_CONFIG_URL, BACKUP_VOD_CONFIG_URL } from "@/utils/vodConfig";
 
 // --- Type Definitions (aligned with api.ts) ---
 // Re-exporting for consistency, though they are now primarily API types
@@ -799,7 +799,7 @@ export class SettingsManager {
         merged.m3uUrl = migrateLegacyDomainUrl(merged.m3uUrl);
       }
       if (typeof merged.apiBaseUrl === "string") {
-        merged.apiBaseUrl = migrateLegacyDomainUrl(merged.apiBaseUrl);
+        merged.apiBaseUrl = migrateVodConfigUrl(merged.apiBaseUrl);
       }
       // videoSource 深合并：已存的部分 videoSource（如旧版本缺 sources）不能
       // 整体覆盖默认值，否则 detailStore 访问 videoSource.sources[r.key] 抛 TypeError

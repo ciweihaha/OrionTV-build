@@ -338,10 +338,11 @@ describe("API.getAggCategory 重试语义（第 29 轮）", () => {
     jest.clearAllMocks();
   });
 
-  it("4xx 不重试：一次 404 直接抛错，不多发请求、不多等退避", async () => {
+  it("4xx 切备源：主源 404 后试备源，备源仍 404 才抛（共 2 次）", async () => {
     fetchMock.mockResolvedValue(makeResponse(404, { code: 0, list: [] }));
     await expect(api.getAggCategory(1, 1)).rejects.toThrow("HTTP error! status: 404");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain("ysp.ciweihaha.dpdns.org/agg");
   });
 
   it("5xx 重试：两次 500 后 200 成功，共发 3 次请求", async () => {
@@ -430,7 +431,18 @@ describe("API.getAggCategory 地区 / 年代筛选", () => {
     await api.getAggCategory(1, 1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const url = fetchMock.mock.calls[0][0] as string;
-    expect(url).toBe("https://ysp.ciweihaha.dpdns.org/agg?ac=videolist&t=1&pg=1");
+    expect(url).toBe("https://okys-agg.208526382.workers.dev/agg?ac=videolist&t=1&pg=1");
+  });
+
+  it("主源 workers.dev 失败时自动切备源 ysp dpdns", async () => {
+    fetchMock
+      .mockRejectedValueOnce(new TypeError("Network request failed"))
+      .mockResolvedValue(aggOk());
+    const res = await api.getAggCategory(1, 1);
+    expect(res.code).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toContain("okys-agg.208526382.workers.dev/agg");
+    expect(fetchMock.mock.calls[1][0]).toContain("ysp.ciweihaha.dpdns.org/agg");
   });
 
   it("传 area 时 URL 带编码后的 area 参数", async () => {
@@ -461,7 +473,7 @@ describe("API.getAggCategory 地区 / 年代筛选", () => {
     fetchMock.mockResolvedValue(aggOk());
     await api.getAggCategory(1, 1, {});
     const url = fetchMock.mock.calls[0][0] as string;
-    expect(url).toBe("https://ysp.ciweihaha.dpdns.org/agg?ac=videolist&t=1&pg=1");
+    expect(url).toBe("https://okys-agg.208526382.workers.dev/agg?ac=videolist&t=1&pg=1");
   });
 
   it("传 lang / order 时 URL 带这两个参数（服务端可靠支持）", async () => {
@@ -477,7 +489,7 @@ describe("API.getAggCategory 地区 / 年代筛选", () => {
     await api.getAggCategory(1, 1, { area: "日本", year: "2024", lang: "日语", order: "最新" });
     const url = fetchMock.mock.calls[0][0] as string;
     expect(url).toBe(
-      "https://ysp.ciweihaha.dpdns.org/agg?ac=videolist&t=1&pg=1" +
+      "https://okys-agg.208526382.workers.dev/agg?ac=videolist&t=1&pg=1" +
         `&area=${encodeURIComponent("日本")}&year=2024` +
         `&lang=${encodeURIComponent("日语")}&order=${encodeURIComponent("最新")}`,
     );
@@ -701,13 +713,13 @@ describe("API.getAggCategory 取消与确定性错误（第 4 轮）", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   }, 10000);
 
-  it("AGG_INVALID_RESPONSE 不重试：一次即抛", async () => {
+  it("AGG_INVALID_RESPONSE 切备源：主备都无效才抛（共 2 次）", async () => {
     fetchMock.mockResolvedValue(makeResponse(200, { code: 0, list: [] }));
     await expect(api.getAggCategory(1, 1)).rejects.toThrow("AGG_INVALID_RESPONSE");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("JSON 损坏（SyntaxError）不重试：一次即抛", async () => {
+  it("JSON 损坏（SyntaxError）切备源：主备都坏才抛（共 2 次）", async () => {
     fetchMock.mockResolvedValue({
       status: 200,
       ok: true,
@@ -716,6 +728,6 @@ describe("API.getAggCategory 取消与确定性错误（第 4 轮）", () => {
       text: async () => "{invalid json",
     } as unknown as Response);
     await expect(api.getAggCategory(1, 1)).rejects.toThrow(SyntaxError);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

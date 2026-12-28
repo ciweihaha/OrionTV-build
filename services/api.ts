@@ -99,7 +99,13 @@ export function normalizeAggFilterGroups(filters: unknown, t: number): AggFilter
 }
 
 // agg 地址固定，不放进用户可改的设置项，避免误改后分类加载失败。
-const AGG_BASE_URL = "https://ysp.ciweihaha.dpdns.org/agg";
+// 2026-12-28：vod 子域名断开后主源改走 okys-agg workers.dev，
+// ysp dpdns 作备用（getAggCategory 重试时自动切换，见下）。
+const AGG_BASE_URL = "https://okys-agg.208526382.workers.dev/agg";
+const AGG_BACKUP_BASE_URL = "https://ysp.ciweihaha.dpdns.org/agg";
+// 三次尝试的主/备顺序：主 -> 备 -> 主。主源断开时第二次就切备源，
+// 不必等主源重试两次；备源也抖动时第三次再回主源。
+const AGG_ATTEMPT_BASE_URLS = [AGG_BASE_URL, AGG_BACKUP_BASE_URL, AGG_BASE_URL];
 
 // getImageSource 的 URL 记忆缓存：海报 URL 总量不大，500 条上限防无界增长
 const IMAGE_SOURCE_CACHE_MAX = 500;
@@ -836,7 +842,7 @@ export class API {
       const value = filters?.[key];
       if (value) parts.push(`${key}=${encodeURIComponent(value)}`);
     });
-    const url = `${AGG_BASE_URL}?${parts.join("&")}`;
+    const query = parts.join("&");
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (signal?.aborted) {
@@ -864,7 +870,7 @@ export class API {
       const onCallerAbort = () => controller.abort();
       if (signal) signal.addEventListener("abort", onCallerAbort, { once: true });
       try {
-        const response = await fetch(url, {
+        const response = await fetch(`${AGG_ATTEMPT_BASE_URLS[attempt]}?${query}`, {
           signal: controller.signal,
         });
         if (!response.ok) {
@@ -904,18 +910,19 @@ export class API {
         // 旧代码用 isCancelError 判，两者混在一起，fetch 超时永远不重试，
         // 注释里“超时自动重试至多 2 次”成了死代码。
         if (signal?.aborted) throw e;
-        // 确定性错误不重试：服务端已给出明确答复（结构异常 / JSON 损坏），
-        // 原样重发同一请求只会得到同一答复，白白多等 2 次 × 15 秒。
-        if (e instanceof Error && e.message === "AGG_INVALID_RESPONSE") throw e;
-        if (e instanceof SyntaxError) throw e;
+        // 确定性错误不原样重试同一地址：结构异常 / JSON 损坏说明该
+        // 入口已坏（2026-12-28 vod 子域名断开即此类），第一次失败
+        // 切备源再试，备源也给确定性错误才抛。
+        if (e instanceof Error && e.message === "AGG_INVALID_RESPONSE" && attempt > 0) throw e;
+        if (e instanceof SyntaxError && attempt > 0) throw e;
         // 超时(AbortError)/网络失败(TypeError)/读取异常：链路性质错误，重试
         lastError = e;
         // 熔断已开时别重试：重试还是在 readJsonLimited 里立即抛出来，
         // 只会白白多发两次请求、多等两秒
         if (e instanceof Error && e.message.startsWith("BODY_TIMEOUT_BREAKER_OPEN")) throw e;
-        // 4xx 是请求自身问题（参数错、资源不存在），重试也没用，直接抛
+        // 4xx 第一次先切备源（主入口路由坏了也会回 404），备源仍 4xx 才抛
         const httpStatus = (e as { httpStatus?: number } | null)?.httpStatus;
-        if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) throw e;
+        if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500 && attempt > 0) throw e;
         if (attempt < 2) continue;
         throw e;
       } finally {

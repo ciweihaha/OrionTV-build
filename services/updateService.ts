@@ -88,7 +88,8 @@ class UpdateService {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), VERSION_CHECK_TIMEOUT_MS);
         try {
-          const response = await fetch(UPDATE_CONFIG.GITHUB_RAW_URL, {
+          const versionUrls = [UPDATE_CONFIG.GITHUB_RAW_URL, UPDATE_CONFIG.GITHUB_RAW_URL_BACKUP, UPDATE_CONFIG.GITHUB_RAW_URL];
+          const response = await fetch(versionUrls[attempt - 1], {
             signal: controller.signal,
           });
           if (!response.ok) {
@@ -137,7 +138,7 @@ class UpdateService {
           }
         }
         if (e instanceof SyntaxError) isDeterministic = true;
-        if (isDeterministic || attempt === UPDATE_MAX_RETRIES) {
+        if ((isDeterministic && attempt > 1) || attempt === UPDATE_MAX_RETRIES) {
           // 静默检查（冷启动自动检查）失败不弹 Toast：离线时每次启动都弹
           // 错误提示是噪音，调用方 updateStore 已记日志并写 error 状态
           if (!silent) {

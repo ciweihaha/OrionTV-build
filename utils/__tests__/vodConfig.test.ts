@@ -4,7 +4,7 @@ import { DEFAULT_VOD_CONFIG_URL, isVodConfigUrl } from "../vodConfig";
 
 describe("点播配置地址 isVodConfigUrl", () => {
   it("默认点播配置就是用户核对过的 vod.json", () => {
-    expect(DEFAULT_VOD_CONFIG_URL).toBe("https://live.ciweihaha.dpdns.org/vod.json");
+    expect(DEFAULT_VOD_CONFIG_URL).toBe("https://okys-agg.208526382.workers.dev/vod.json");
   });
 
   it("vod.json 地址认作点播配置", () => {

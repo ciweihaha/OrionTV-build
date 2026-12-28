@@ -85,7 +85,7 @@ describe("内置默认点播配置 DEFAULT_VOD_CONFIG_URL", () => {
   });
 
   it("默认点播配置就是用户核对过的 vod.json", () => {
-    expect(DEFAULT_VOD_CONFIG_URL).toBe("https://live.ciweihaha.dpdns.org/vod.json");
+    expect(DEFAULT_VOD_CONFIG_URL).toBe("https://okys-agg.208526382.workers.dev/vod.json");
   });
 
   it("新装（无已存设置）时 apiBaseUrl 就是默认点播配置", async () => {
@@ -125,7 +125,19 @@ describe("旧域名存量设置迁移", () => {
     );
     const settings = await SettingsManager.get();
     expect(settings.m3uUrl).toBe("https://live.ciweihaha.dpdns.org/live.m3u");
-    expect(settings.apiBaseUrl).toBe("https://live.ciweihaha.dpdns.org/vod.json");
+    expect(settings.apiBaseUrl).toBe(DEFAULT_VOD_CONFIG_URL);
+  });
+
+  it("存的断开 vod 子域名与旧默认点播读出时改到 workers.dev 主配置", async () => {
+    for (const dead of [
+      "https://vod.ciweihaha.dpdns.org/vod.json",
+      "https://vod.ciweihaha.win/agg",
+      "https://live.ciweihaha.dpdns.org/vod.json",
+    ]) {
+      mockStore.set(SETTINGS_KEY, JSON.stringify({ apiBaseUrl: dead, m3uUrl: "" }));
+      const settings = await SettingsManager.get();
+      expect(settings.apiBaseUrl).toBe(DEFAULT_VOD_CONFIG_URL);
+    }
   });
 
   it("存的旧 MoonTV 地址改到新域名，第三方地址不动", async () => {
