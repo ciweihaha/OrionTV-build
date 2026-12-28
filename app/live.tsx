@@ -1017,6 +1017,9 @@ export default function LiveScreen() {
           setEpgDialogChannel(currentChannel);
           setEpgFocusedIndex(null);
           setEpgFeedback(null);
+          // 与菜单键打开节目单同口径刷新 15 秒计时：触摸点开时 onFocus
+          // 不一定触发，不刷新会在打开后不久被面板自动关闭连弹窗一起关掉
+          pokePanelTimer();
         }}
         onFocus={pokePanelTimer}
         style={dynamicStyles.panelCurrentInfo}
@@ -1105,6 +1108,9 @@ export default function LiveScreen() {
               ref={panelScrollRef}
               style={dynamicStyles.panelGroupScroll}
               showsVerticalScrollIndicator={false}
+              // 触摸滚动也是操作：不刷新计时，浏览中途会被 15 秒自动关闭
+              // （电视上靠焦点移动 onFocus 刷新，触摸滚动没有焦点事件）
+              onScrollBeginDrag={pokePanelTimer}
             >
               {channelGroups.map((group) => {
                 const list = groupedChannels[group] ?? [];
@@ -1130,6 +1136,7 @@ export default function LiveScreen() {
                       }}
                       data={list}
                       horizontal
+                      onScrollBeginDrag={pokePanelTimer}
                       showsHorizontalScrollIndicator={false}
                       keyExtractor={(item) => item.id}
                       initialScrollIndex={currentIdxInGroup > 0 ? currentIdxInGroup : 0}
@@ -1204,6 +1211,7 @@ export default function LiveScreen() {
               initialScrollIndex={currentProgIndex > 0 ? currentProgIndex : 0}
               initialNumToRender={50}
               getItemLayout={(_data, index) => ({ length: 44, offset: 44 * index, index })}
+              onScrollBeginDrag={pokePanelTimer}
               showsVerticalScrollIndicator={false}
               renderItem={({ item, index }) => {
                 const isCurrent = item.startAt <= nowMs && nowMs < item.endAt;

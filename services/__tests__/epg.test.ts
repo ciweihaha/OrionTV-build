@@ -60,6 +60,17 @@ describe('parseEpgTime', () => {
     // 闰年 2 月 29 日是合法的
     expect(parseEpgTime('20280229080000 +0800')).toBe(Date.UTC(2028, 1, 29, 0, 0, 0));
   });
+
+  it('超范围时区偏移返回 0（第 20 轮）：+9900/+0860/+1401 不静默挪时间', () => {
+    expect(parseEpgTime('20261112080000 +9900')).toBe(0);
+    expect(parseEpgTime('20261112080000 +0860')).toBe(0);
+    expect(parseEpgTime('20261112080000 +1401')).toBe(0);
+    expect(parseEpgTime('20261112080000 -1500')).toBe(0);
+    // 边界合法偏移照常解析：+1400、-1200、+1345
+    expect(parseEpgTime('20261112080000 +1400')).toBe(Date.UTC(2026, 10, 11, 18, 0, 0));
+    expect(parseEpgTime('20261112080000 -1200')).toBe(Date.UTC(2026, 10, 12, 20, 0, 0));
+    expect(parseEpgTime('20261112080000 +1345')).toBe(Date.UTC(2026, 10, 11, 18, 15, 0));
+  });
 });
 
 describe('parseEpgXml', () => {

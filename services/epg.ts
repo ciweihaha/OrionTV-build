@@ -78,10 +78,16 @@ export function parseEpgTime(time: string): number {
     roundTrip.getUTCDate() !== day
   ) return 0;
   if (tzH !== undefined) {
+    // 时区偏移范围校验：真实偏移在 -12:00..+14:00 内。+9900、+0860 这类
+    // 脏偏移不拦会把节目时间静默挪好几天/一小时，isUsableProgramme
+    // 只判 endAt > startAt，起止同挪时仍看似合法。
+    const tzHourAbs = Math.abs(Number(tzH));
+    const tzMinute = Number(tzM ?? '0');
+    if (tzMinute > 59 || tzHourAbs > 14 || (tzHourAbs === 14 && tzMinute !== 0)) return 0;
     // 带时区：按 UTC 算再减时区偏移。注意分钟也要带符号：-0530 是 -5.5 小时，
     // 不能按 (-5*60 + 30) 算成 -4.5 小时（分与时同号）。
     const sign = tzH.startsWith('-') ? -1 : 1;
-    const offsetMs = sign * (Math.abs(Number(tzH)) * 60 + Number(tzM ?? '0')) * 60 * 1000;
+    const offsetMs = sign * (tzHourAbs * 60 + tzMinute) * 60 * 1000;
     return Date.UTC(year, month, day, hour, minute, second) - offsetMs;
   }
   // 无时区：XMLTV 没写时区时就是本地时间
