@@ -5,10 +5,12 @@ import { useKeepAwake } from "expo-keep-awake";
 import type { PlaybackStatus } from "@/stores/playerStore";
 import { StyledButton } from "@/components/StyledButton";
 import {
+  LIVE_EDGE_SEEK_COOLDOWN_MS,
   LIVE_INITIAL_TIMEOUT_MS,
   LIVE_RECOVERY_TIMEOUT_MS,
   LIVE_STABLE_RESET_MS,
   LIVE_STALL_TIMEOUT_MS,
+  liveEdgeSeekTarget,
   shouldRecoverLive,
 } from "@/utils/liveRecovery";
 
@@ -43,6 +45,9 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
   // error 事件多半是同一次失败的双通道通知，等重载结果决定，
   // 不重复消耗恢复次数；已 settle 后来的 error 才是恢复后又失败。
   const replacePendingRef = useRef(false);
+  // 上次跳直播边缘的时刻：seek 本身也会触发 loading 事件，冷却期内
+  // 不再跳，防 seek→loading→seek 循环（判定见 utils/liveRecovery）
+  const lastEdgeSeekAtRef = useRef(0);
   // V1.5：每个 streamUrl 只上报一次错误，避免上层重复跳台
   const errorReportedForRef = useRef<string | null>(null);
   // 最新错误回调的 ref：上层 handlePlaybackError 的依赖含 isPanelVisible，
@@ -171,6 +176,7 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
     recoveryAttemptsRef.current = 0;
     recoveringRef.current = false;
     replacePendingRef.current = false;
+    lastEdgeSeekAtRef.current = 0;
 
     if (streamUrl) {
       setIsLoading(true);
@@ -223,6 +229,31 @@ export default function LivePlayer({ streamUrl, onPlaybackStatusUpdate, onPlayba
         } else if (status === 'loading') {
           setIsLoading(true);
           clearStableTimer();
+          // 重缓冲且已落后直播边缘过半个窗口：先 seek 跳回边缘拉最新
+          // 分片，别追可能已滚出窗口的旧分片反复 rebuffer。不适用
+          // （duration 非有限/位置语义不明等）时 liveEdgeSeekTarget
+          // 返回 null，走下面原有卡顿计时+同台重载恢复。恢复重载中
+          // 不跳（重载本身就是拉新清单回边缘）。
+          if (
+            hasPlayedRef.current &&
+            !recoveringRef.current &&
+            Date.now() - lastEdgeSeekAtRef.current >= LIVE_EDGE_SEEK_COOLDOWN_MS
+          ) {
+            const target = liveEdgeSeekTarget({
+              hasPlayed: hasPlayedRef.current,
+              durationSec: player.duration,
+              currentTimeSec: player.currentTime,
+            });
+            if (target !== null) {
+              lastEdgeSeekAtRef.current = Date.now();
+              try {
+                player.currentTime = target;
+                player.play();
+              } catch {
+                // seek 失败不影响原有恢复路径
+              }
+            }
+          }
           // 中途卡顿也会回到 loading：重新计时。已播出过给 30 秒自恢复
           // 窗口（清单刷新约 9 秒一轮，15 秒会在新清单到达前误杀跳台，
           // 表现为播几十秒自动断）；恢复重载中按 15 秒等就绪；首播 15 秒。

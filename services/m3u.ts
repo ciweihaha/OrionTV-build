@@ -235,3 +235,69 @@ export const refreshM3u = async (m3uUrl: string): Promise<Channel[]> => {
   return channels;
 };
 
+// ---------- 相邻频道清单预取（2026-12-27 直播卡顿排查） ----------
+// 实测换台慢的主因是取票/上游冷启动：冷请求首字节 3–5 秒，重复请求
+// 降到 1 秒内。落到一个台后把上下相邻台的 HLS 清单先拉一遍，服务端
+// 取票被预热，用户真切过去时清单已是热的。只拉清单、不拉分片，
+// 流量可忽略；结果直接丢弃（播放器切台时会自己拉，预热的是服务端）。
+//
+// 守卫：
+// - 只预取 .m3u8 清单：凤凰三台是 FLV 长连接，fetch 它等于开一条
+//   流式下载，绝不能碰；无扩展名/其他格式同样跳过；
+// - 同一 URL 20 秒内只预取一次（清单窗口 36–48 秒，票热度够用），
+//   在途请求去重——快速连按换台不会打出请求风暴；
+// - 8 秒超时、响应体 256KB 上限、失败静默（预取是优化，不是功能）。
+
+/** 同一清单两次预取的最小间隔 */
+export const LIVE_PREFETCH_TTL_MS = 20_000;
+const LIVE_PREFETCH_TIMEOUT_MS = 8_000;
+const LIVE_PREFETCH_MAX_BYTES = 256 * 1024;
+
+const prefetchLastAt = new Map<string, number>();
+const prefetchInFlight = new Set<string>();
+
+/** 是否是可预取的 HLS 清单地址（http/https 且路径以 .m3u8 结尾） */
+export function isPrefetchablePlaylistUrl(url: string | null | undefined): url is string {
+  if (!url || typeof url !== 'string') return false;
+  if (!/^https?:\/\//i.test(url)) return false;
+  const path = url.split(/[?#]/, 1)[0];
+  return /\.m3u8$/i.test(path);
+}
+
+/**
+ * 预取一批频道清单预热取票（fire-and-forget，永不抛错）。
+ * 调用方传相邻频道的主线路地址即可，去重/TTL 在这里统一处理。
+ */
+export function prefetchLivePlaylists(urls: readonly (string | null | undefined)[]): void {
+  const now = Date.now();
+  for (const url of urls) {
+    if (!isPrefetchablePlaylistUrl(url)) continue;
+    if (prefetchInFlight.has(url)) continue;
+    const last = prefetchLastAt.get(url);
+    if (last !== undefined && now - last < LIVE_PREFETCH_TTL_MS) continue;
+    prefetchLastAt.set(url, now);
+    prefetchInFlight.add(url);
+    void (async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), LIVE_PREFETCH_TIMEOUT_MS);
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (response.ok) {
+          // 读完清单体再丢弃：只拿响应头就断开，服务端可能取消取票
+          await readTextWithLimit(
+            response,
+            LIVE_PREFETCH_MAX_BYTES,
+            LIVE_PREFETCH_TIMEOUT_MS,
+            controller.signal,
+          );
+        }
+      } catch {
+        // 预取失败静默：切台时播放器照常自己拉，最多回到优化前
+      } finally {
+        clearTimeout(timeoutId);
+        prefetchInFlight.delete(url);
+      }
+    })();
+  }
+}
+

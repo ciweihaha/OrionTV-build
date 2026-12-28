@@ -1,9 +1,11 @@
 import {
+  LIVE_EDGE_BACKOFF_SEC,
   LIVE_INITIAL_TIMEOUT_MS,
   LIVE_MAX_RECOVERY_ATTEMPTS,
   LIVE_RECOVERY_TIMEOUT_MS,
   LIVE_STABLE_RESET_MS,
   LIVE_STALL_TIMEOUT_MS,
+  liveEdgeSeekTarget,
   shouldRecoverLive,
 } from "../liveRecovery";
 
@@ -41,5 +43,36 @@ describe("直播超时常量", () => {
   it("稳定播满 60 秒才清零恢复次数，恢复上限为 2 次", () => {
     expect(LIVE_STABLE_RESET_MS).toBe(60_000);
     expect(LIVE_MAX_RECOVERY_ATTEMPTS).toBe(2);
+  });
+});
+
+describe("liveEdgeSeekTarget（重缓冲跳直播边缘）", () => {
+  it("落后超过半个窗口：跳到边缘前 12 秒", () => {
+    // 窗口 42 秒、位置 8 秒，落后 34 秒
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: 42, currentTimeSec: 8 }))
+      .toBe(42 - LIVE_EDGE_BACKOFF_SEC);
+  });
+
+  it("落后不多不跳（正常缓冲垫内）", () => {
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: 42, currentTimeSec: 30 })).toBeNull();
+    // 落后 20 秒 > 18 但未过半个窗口（48/2=24）
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: 48, currentTimeSec: 28 })).toBeNull();
+  });
+
+  it("没播出过不跳（首播不扰乱起播）", () => {
+    expect(liveEdgeSeekTarget({ hasPlayed: false, durationSec: 42, currentTimeSec: 0 })).toBeNull();
+  });
+
+  it("duration 非有限/窗口量级之外不跳（语义不明走原恢复）", () => {
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: Infinity, currentTimeSec: 0 })).toBeNull();
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: NaN, currentTimeSec: 0 })).toBeNull();
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: 10, currentTimeSec: 0 })).toBeNull();
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: 7200, currentTimeSec: 0 })).toBeNull();
+  });
+
+  it("位置异常不跳", () => {
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: 42, currentTimeSec: NaN })).toBeNull();
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: 42, currentTimeSec: -1 })).toBeNull();
+    expect(liveEdgeSeekTarget({ hasPlayed: true, durationSec: 42, currentTimeSec: 42 })).toBeNull();
   });
 });

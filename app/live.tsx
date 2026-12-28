@@ -4,7 +4,7 @@ import type { TVRemoteEvent } from "react-native";
 import { useRouter } from "expo-router";
 import LivePlayer from "@/components/LivePlayer";
 import { StyledButton } from "@/components/StyledButton";
-import { getPlayableUrl, getCachedM3u, refreshM3u, Channel } from "@/services/m3u";
+import { getPlayableUrl, getCachedM3u, refreshM3u, prefetchLivePlaylists, Channel } from "@/services/m3u";
 import { DEFAULT_EPG_URL, EpgData, getCachedEpg, isEpgCacheFresh, refreshEpg, findEpgForChannel, currentProgrammes, programmeProgress } from "@/services/epg";
 import { ThemedView } from "@/components/ThemedView";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -400,6 +400,22 @@ export default function LiveScreen() {
   const selectedChannelUrl = currentChannel
     ? getPlayableUrl(currentChannel.urls[currentUrlIdx] ?? currentChannel.url)
     : null;
+
+  // 相邻频道清单预取（2026-12-27 直播卡顿排查）：换台慢主因是取票
+  // 冷启动（3–5 秒），落台 1.5 秒后把上下相邻台的清单拉一遍预热
+  // 服务端取票，真切过去时已是热的。延迟 1.5 秒避开当前台起播抢
+  // 带宽，也让快速连按换台时中间台不触发预取；去重/TTL/只拉
+  // .m3u8（凤凰 FLV 不碰）在 prefetchLivePlaylists 内统一处理。
+  useEffect(() => {
+    if (channels.length < 2) return;
+    const n = channels.length;
+    const prev = channels[(currentChannelIndex - 1 + n) % n];
+    const next = channels[(currentChannelIndex + 1) % n];
+    const id = setTimeout(() => {
+      prefetchLivePlaylists([prev?.urls[0] ?? prev?.url, next?.urls[0] ?? next?.url]);
+    }, 1500);
+    return () => clearTimeout(id);
+  }, [channels, currentChannelIndex]);
 
   const currentEpgChannel = useMemo(
     () => (currentChannel ? findEpgForChannel(epg, currentChannel.tvgId, currentChannel.name) : null),

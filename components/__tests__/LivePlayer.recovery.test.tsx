@@ -67,6 +67,9 @@ describe("LivePlayer 同台恢复竞态", () => {
     const p = player();
     p.status = "loading";
     p.playing = false;
+    p.currentTime = 0;
+    p.duration = NaN;
+    p.play.mockClear();
     p.play.mockClear();
     p.replaceAsync.mockReset();
     p.replaceAsync.mockImplementation(() => Promise.resolve());
@@ -199,6 +202,53 @@ describe("LivePlayer 同台恢复竞态", () => {
       player().emit("statusChange", { status: "readyToPlay" });
     });
     expect(onPlaybackError).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
+  it("重缓冲落后直播边缘过半个窗口：seek 跳回边缘，冷却内不重复跳", () => {
+    const onPlaybackError = jest.fn();
+    const root = renderPlayer("https://example.com/a.m3u8", onPlaybackError);
+    const p = player();
+    act(() => {
+      p.status = "readyToPlay";
+      p.playing = true;
+      p.duration = 42;
+      p.currentTime = 8; // 落后 34 秒，窗口 42 秒
+      p.emit("statusChange", { status: "readyToPlay" });
+    });
+    act(() => {
+      p.status = "loading";
+      p.emit("statusChange", { status: "loading" });
+    });
+    // 跳到边缘前 12 秒拉最新分片，而不是追旧分片
+    expect(p.currentTime).toBe(30);
+
+    // seek 触发的再次 loading（位置又被报告为落后）冷却内不再跳
+    act(() => {
+      p.currentTime = 8;
+      p.emit("statusChange", { status: "loading" });
+    });
+    expect(p.currentTime).toBe(8);
+    expect(onPlaybackError).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
+  it("重缓冲但落后不多：不 seek，走原卡顿计时", () => {
+    const onPlaybackError = jest.fn();
+    const root = renderPlayer("https://example.com/a.m3u8", onPlaybackError);
+    const p = player();
+    act(() => {
+      p.status = "readyToPlay";
+      p.playing = true;
+      p.duration = 42;
+      p.currentTime = 30;
+      p.emit("statusChange", { status: "readyToPlay" });
+    });
+    act(() => {
+      p.status = "loading";
+      p.emit("statusChange", { status: "loading" });
+    });
+    expect(p.currentTime).toBe(30);
     act(() => root.unmount());
   });
 });
