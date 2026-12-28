@@ -15,6 +15,7 @@ import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 import { LiveChannelPrefsManager, LiveLastChannel, LiveReservationManager } from "@/services/storage";
 import {
   LiveReservation,
+  MAX_LIVE_RESERVATIONS,
   dueReservation,
   isReserved,
   reservationKey,
@@ -745,7 +746,7 @@ export default function LiveScreen() {
       pokePanelTimer();
       if (programme.startAt > Date.now()) {
         try {
-          const { list, added } = await LiveReservationManager.toggle({
+          const { list, added, rejected } = await LiveReservationManager.toggle({
             channelName: channel.name,
             channelUrl: channel.url,
             programmeTitle: programme.title,
@@ -754,9 +755,11 @@ export default function LiveScreen() {
           });
           setReservations(list);
           setEpgFeedback(
-            added
-              ? `✓ 已预约 ${formatProgrammeTime(programme.startAt)}《${programme.title}》，开始前 1 分钟在直播页提醒`
-              : `已取消预约《${programme.title}》`,
+            rejected
+              ? `预约已满（最多 ${MAX_LIVE_RESERVATIONS} 个），请先取消一些再预约《${programme.title}》`
+              : added
+                ? `✓ 已预约 ${formatProgrammeTime(programme.startAt)}《${programme.title}》，开始前 1 分钟在直播页提醒`
+                : `已取消预约《${programme.title}》`,
           );
         } catch {
           setEpgFeedback("预约失败，请重试");

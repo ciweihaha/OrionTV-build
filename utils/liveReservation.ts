@@ -44,17 +44,25 @@ export function isReserved(
   return list.some((r) => reservationKey(r) === key);
 }
 
-/** 切换预约：已有则取消，没有则加入（按开始时间升序，超上限丢最晚的） */
+/**
+ * 切换预约：已有则取消，没有则加入（按开始时间升序，超上限丢最晚的）。
+ * rejected=true 表示预约已满且本次这条正是被上限截掉的最晚一条：
+ * 以前无条件 added=true，界面提示“已预约”但列表里根本没有这条、
+ * 到时也不会提醒。调用方须按 rejected 提示已满，不能当取消处理。
+ */
 export function toggleReservation(
   list: LiveReservation[],
   item: LiveReservation,
-): { list: LiveReservation[]; added: boolean } {
+): { list: LiveReservation[]; added: boolean; rejected: boolean } {
   const key = reservationKey(item);
   if (list.some((r) => reservationKey(r) === key)) {
-    return { list: list.filter((r) => reservationKey(r) !== key), added: false };
+    return { list: list.filter((r) => reservationKey(r) !== key), added: false, rejected: false };
   }
-  const next = [...list, item].sort((a, b) => a.startAt - b.startAt);
-  return { list: next.slice(0, MAX_LIVE_RESERVATIONS), added: true };
+  const next = [...list, item]
+    .sort((a, b) => a.startAt - b.startAt)
+    .slice(0, MAX_LIVE_RESERVATIONS);
+  const added = next.some((r) => reservationKey(r) === key);
+  return { list: next, added, rejected: !added };
 }
 
 /** 按唯一键删除一条（提醒弹过后删除，防重复弹） */

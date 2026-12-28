@@ -776,10 +776,10 @@ export class LiveReservationManager {
     }
   }
 
-  /** 切换一条预约，返回切换后的全表与本次是加入还是取消 */
+  /** 切换一条预约，返回切换后的全表与本次是加入、取消还是因已满被拒 */
   static async toggle(
     item: LiveReservation,
-  ): Promise<{ list: LiveReservation[]; added: boolean }> {
+  ): Promise<{ list: LiveReservation[]; added: boolean; rejected: boolean }> {
     return enqueueLocalWrite(async () => {
       const current = await this.getAll();
       const result = toggleReservation(current, item);

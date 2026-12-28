@@ -69,7 +69,7 @@ describe("toggleReservation（切换预约）", () => {
     const item = makeReservation();
     const once = toggleReservation([], item);
     const twice = toggleReservation(once.list, item);
-    expect(twice).toEqual({ list: [], added: false });
+    expect(twice).toEqual({ list: [], added: false, rejected: false });
   });
 
   it("加入后按开始时间升序", () => {
@@ -91,6 +91,26 @@ describe("toggleReservation（切换预约）", () => {
     const { list } = toggleReservation(full, earliest);
     expect(list).toHaveLength(MAX_LIVE_RESERVATIONS);
     expect(list[0].programmeTitle).toBe("最早");
+  });
+
+  it("已满时加最晚的一条：被上限截掉，added=false 且 rejected=true（不假报已预约）", () => {
+    const full = Array.from({ length: MAX_LIVE_RESERVATIONS }, (_, i) =>
+      makeReservation({
+        programmeTitle: `节目${i}`,
+        startAt: BASE + (i + 2) * HOUR,
+        endAt: BASE + (i + 3) * HOUR,
+      }),
+    );
+    const latest = makeReservation({
+      programmeTitle: "最晚",
+      startAt: BASE + (MAX_LIVE_RESERVATIONS + 10) * HOUR,
+      endAt: BASE + (MAX_LIVE_RESERVATIONS + 11) * HOUR,
+    });
+    const { list, added, rejected } = toggleReservation(full, latest);
+    expect(added).toBe(false);
+    expect(rejected).toBe(true);
+    expect(list).toHaveLength(MAX_LIVE_RESERVATIONS);
+    expect(list.some((r) => r.programmeTitle === "最晚")).toBe(false);
   });
 });
 
