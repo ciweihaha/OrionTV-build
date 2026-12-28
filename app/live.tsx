@@ -12,7 +12,13 @@ import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
-import { LiveChannelPrefsManager, LiveLastChannel } from "@/services/storage";
+import { LiveChannelPrefsManager, LiveLastChannel, LiveReservationManager } from "@/services/storage";
+import {
+  LiveReservation,
+  dueReservation,
+  isReserved,
+  reservationKey,
+} from "@/utils/liveReservation";
 import { Logger } from "@/utils/Logger";
 import { Colors } from "@/constants/Colors";
 
@@ -32,6 +38,8 @@ const DIGIT_COMMIT_MS = 1500;
 const MAX_AUTO_SKIP = 5;
 // 收藏虚拟分组 key（不与真实分组名冲突）
 const FAV_GROUP = "__fav__";
+// 预约提醒检查粒度：15 秒一查（开始前 1 分钟窗口内必能查到）
+const RESERVATION_CHECK_MS = 15_000;
 
 /**
  * Android TV 数字键 keyCode → 数字：KEYCODE_0..9 = 7..16，
@@ -190,6 +198,20 @@ export default function LiveScreen() {
   const [tempBar, setTempBar] = useState<TempBarState | null>(null);
   /** 当前时间戳（30 秒一跳）：驱动右上角时钟与节目进度条刷新 */
   const [nowMs, setNowMs] = useState(() => Date.now());
+  /** 节目单弹窗内当前聚焦的行下标（null = 还没聚焦到行）：焦点行强高亮靠它，
+   *  原来只有“正在播”灰底，遥控器光标落在哪行根本看不出来 */
+  const [epgFocusedIndex, setEpgFocusedIndex] = useState<number | null>(null);
+  /** 已预约的未来节目（持久化在 AsyncStorage，见 LiveReservationManager） */
+  const [reservations, setReservations] = useState<LiveReservation[]>([]);
+  /** 节目单弹窗内预约切换的即时反馈文案（行状态之外再给一句明确提示） */
+  const [epgFeedback, setEpgFeedback] = useState<string | null>(null);
+  /** 到时提醒（null = 无）：started 区分“即将开始/已开始”文案 */
+  const [reservationReminder, setReservationReminder] = useState<{
+    reservation: LiveReservation;
+    started: boolean;
+  } | null>(null);
+  /** 提醒弹窗内焦点落在哪个按钮（焦点强高亮，与节目单行同口径） */
+  const [reminderFocusedButton, setReminderFocusedButton] = useState<'goto' | 'ignore'>('goto');
 
   const tempTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const panelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -205,8 +227,13 @@ export default function LiveScreen() {
   const groupOffsetRef = useRef<Map<string, number>>(new Map()); // 分组在面板内的纵向偏移
   const rowListRefs = useRef<Map<string, FlatList<Channel>>>(new Map()); // 各分组横排列表
   const currentCardRef = useRef<any>(null);                // 当前台卡片（显式聚焦）
+  const reservationsRef = useRef<LiveReservation[]>([]);   // 定时检查闭包内读最新预约表
+  const reservationReminderRef = useRef<typeof reservationReminder>(null); // 同上：提醒开着不重复弹
+  const reminderGotoRef = useRef<any>(null);               // 提醒“立即前往”按钮（显式聚焦）
 
   useEffect(() => { channelsRef.current = channels; }, [channels]);
+  useEffect(() => { reservationsRef.current = reservations; }, [reservations]);
+  useEffect(() => { reservationReminderRef.current = reservationReminder; }, [reservationReminder]);
   useEffect(() => { currentChannelIndexRef.current = currentChannelIndex; }, [currentChannelIndex]);
   useEffect(() => { focusedChannelRef.current = focusedChannel; }, [focusedChannel]);
 
@@ -228,6 +255,12 @@ export default function LiveScreen() {
   // 收藏频道加载（V1.5）
   useEffect(() => {
     LiveChannelPrefsManager.getFavChannels().then(setFavChannels).catch(() => {});
+  }, []);
+
+  // 预约表加载：读出时已清理已结束的预约（关应用期间错过的不会补弹已结束的，
+  // 还没结束的会在下面定时检查里补弹一次）
+  useEffect(() => {
+    LiveReservationManager.getAll().then(setReservations).catch(() => {});
   }, []);
 
   // ---------- 换台信息条（天光云影 PanelTempScreen 同款） ----------
@@ -258,6 +291,8 @@ export default function LiveScreen() {
     panelTimer.current = setTimeout(() => {
       setIsPanelVisible(false);
       setEpgDialogChannel(null);
+      setEpgFocusedIndex(null);
+      setEpgFeedback(null);
     }, PANEL_AUTO_CLOSE_MS);
   }, []);
 
@@ -324,14 +359,23 @@ export default function LiveScreen() {
     if (panelTimer.current) clearTimeout(panelTimer.current);
     setIsPanelVisible(false);
     setEpgDialogChannel(null);
+    setEpgFocusedIndex(null);
+    setEpgFeedback(null);
   }, []);
 
-  // 返回键：节目单弹窗开着先关弹窗，面板开着关面板（天光云影同款层级）
+  // 返回键：预约提醒开着先关提醒（等同忽略），节目单弹窗开着先关弹窗，
+  // 面板开着关面板（天光云影同款层级）
   useEffect(() => {
-    if (!isPanelVisible && !epgDialogChannel) return;
+    if (!isPanelVisible && !epgDialogChannel && !reservationReminder) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (reservationReminder) {
+        setReservationReminder(null);
+        return true;
+      }
       if (epgDialogChannel) {
         setEpgDialogChannel(null);
+        setEpgFocusedIndex(null);
+        setEpgFeedback(null);
         pokePanelTimer();
         return true;
       }
@@ -339,7 +383,7 @@ export default function LiveScreen() {
       return true;
     });
     return () => sub.remove();
-  }, [isPanelVisible, epgDialogChannel, pokePanelTimer, closePanel]);
+  }, [isPanelVisible, epgDialogChannel, reservationReminder, pokePanelTimer, closePanel]);
 
   // ---------- 分组构建（V1.5：有收藏时在最前插入收藏虚拟分组） ----------
 
@@ -680,18 +724,113 @@ export default function LiveScreen() {
     const idx = list.findIndex((c) => c.id === epgDialogChannel.id);
     if (idx < 0 || list.length === 0) return;
     setEpgDialogChannel(list[(idx + direction + list.length) % list.length]);
+    // 换了频道节目单：旧频道的行焦点/反馈不能串过来，焦点等新列表
+    // 首选行（正在播）onFocus 再记
+    setEpgFocusedIndex(null);
+    setEpgFeedback(null);
     pokePanelTimer();
   }, [epgDialogChannel, pokePanelTimer]);
 
   const closeEpgDialog = useCallback(() => {
     setEpgDialogChannel(null);
+    setEpgFocusedIndex(null);
+    setEpgFeedback(null);
     pokePanelTimer();
   }, [pokePanelTimer]);
+
+  // ---------- 节目预约：切换 / 到时提醒 ----------
+
+  /** 节目单行 OK/点按：未来节目切换预约（不关弹窗）；正在播/已播切到该台并关 */
+  const handleEpgProgrammePress = useCallback(
+    async (channel: Channel, programme: { title: string; startAt: number; endAt: number }) => {
+      pokePanelTimer();
+      if (programme.startAt > Date.now()) {
+        try {
+          const { list, added } = await LiveReservationManager.toggle({
+            channelName: channel.name,
+            channelUrl: channel.url,
+            programmeTitle: programme.title,
+            startAt: programme.startAt,
+            endAt: programme.endAt,
+          });
+          setReservations(list);
+          setEpgFeedback(
+            added
+              ? `✓ 已预约 ${formatProgrammeTime(programme.startAt)}《${programme.title}》，开始前 1 分钟在直播页提醒`
+              : `已取消预约《${programme.title}》`,
+          );
+        } catch {
+          setEpgFeedback("预约失败，请重试");
+        }
+        return;
+      }
+      // 正在播/已播：切到该台（已在该台就只关弹窗，不重载打断播放）
+      if (channelsRef.current[currentChannelIndexRef.current]?.id === channel.id) {
+        closePanel();
+      } else {
+        handleSelectChannel(channel);
+      }
+    },
+    [pokePanelTimer, closePanel, handleSelectChannel],
+  );
+
+  // 到时检查：直播页内 15 秒一查。开始前 1 分钟至结束前弹提醒，
+  // 弹的同时删掉该预约防重复弹；提醒开着时不叠弹，关掉后下一查
+  // 再弹下一条到时的。关应用不提醒（无后台通知），下次进直播页
+  // 节目还没结束会补弹、已结束的预约读出时已清理。
+  useEffect(() => {
+    const check = () => {
+      if (reservationReminderRef.current) return;
+      const now = Date.now();
+      const due = dueReservation(reservationsRef.current, now);
+      if (!due) return;
+      // 先从本地表摘掉再落盘删除：落盘慢/失败也不重复弹
+      setReservations((prev) => prev.filter((r) => reservationKey(r) !== reservationKey(due)));
+      LiveReservationManager.remove(reservationKey(due)).then(setReservations).catch(() => {});
+      if (panelTimer.current) clearTimeout(panelTimer.current);
+      setIsPanelVisible(false);
+      setEpgDialogChannel(null);
+      setEpgFocusedIndex(null);
+      setEpgFeedback(null);
+      setReminderFocusedButton('goto');
+      setReservationReminder({ reservation: due, started: now >= due.startAt });
+    };
+    check();
+    const id = setInterval(check, RESERVATION_CHECK_MS);
+    return () => clearInterval(id);
+  }, [reservations]);
+
+  // 提醒弹出后遥控焦点落“立即前往”：hasTVPreferredFocus 之外再显式
+  // focus() 一次（面板/弹窗刚关时首选焦点常落空，与选台光标同坑）
+  useEffect(() => {
+    if (!reservationReminder || deviceType !== 'tv') return;
+    const id = setTimeout(() => reminderGotoRef.current?.focus(), 120);
+    return () => clearTimeout(id);
+  }, [reservationReminder, deviceType]);
+
+  const handleReminderGoto = useCallback(() => {
+    const target = reservationReminder?.reservation;
+    setReservationReminder(null);
+    if (!target) return;
+    const list = channelsRef.current;
+    const idx = list.findIndex((c) => c.url === target.channelUrl);
+    const byName = idx >= 0 ? idx : list.findIndex((c) => c.name === target.channelName);
+    if (byName >= 0) {
+      selectChannelByIndex(byName, list);
+    } else {
+      showMessage(`未找到频道 ${target.channelName}`);
+    }
+  }, [reservationReminder, selectChannelByIndex, showMessage]);
+
+  const handleReminderIgnore = useCallback(() => {
+    setReservationReminder(null);
+  }, []);
 
   // ---------- 电视遥控器（天光云影映射） ----------
   // 播放界面：上/下换台，左/右切线路，OK 打开频道面板，菜单收藏当前台，数字键输台号
   // 面板打开时：方向键走原生焦点移动，菜单键打开焦点频道的节目单
-  // 节目单弹窗：左/右切换频道节目单，OK/返回关闭
+  // 节目单弹窗：左/右切换频道节目单，OK 按聚焦行（预约/切台），返回关闭
+  // 预约提醒：方向键选按钮，OK 按聚焦按钮，返回忽略
 
   const handleTVEvent = useCallback(
     (event: TVRemoteEvent) => {
@@ -714,11 +853,16 @@ export default function LiveScreen() {
         return; // 按下那次不处理，只处理松键那次
       }
 
-      // 节目单弹窗打开时：左右切台节目单，OK 关闭；上下留给列表焦点
+      // 预约提醒开着：全部放行给原生焦点（左右选按钮、OK 按聚焦的按钮），
+      // 不能让 OK 落到下面的开面板/换台逻辑
+      if (reservationReminder) return;
+
+      // 节目单弹窗打开时：左右切台节目单；OK 交给聚焦行的 onPress
+      // （未来节目切换预约、正在播/已播切台），不再无条件关闭；
+      // 上下留给列表焦点，返回键关闭走 BackHandler
       if (epgDialogChannel) {
         if (t === "left") { switchEpgDialogChannel(-1); return; }
         if (t === "right") { switchEpgDialogChannel(1); return; }
-        if (t === "select") { closeEpgDialog(); return; }
         return;
       }
 
@@ -728,6 +872,8 @@ export default function LiveScreen() {
           const target = focusedChannel ?? channels[currentChannelIndex];
           if (target) {
             setEpgDialogChannel(target);
+            setEpgFocusedIndex(null);
+            setEpgFeedback(null);
             pokePanelTimer();
           }
         }
@@ -764,8 +910,8 @@ export default function LiveScreen() {
       else if (t === "left") changeLine("prev");
       else if (t === "right") changeLine("next");
     },
-    [deviceType, epgDialogChannel, isPanelVisible, focusedChannel, channels, currentChannelIndex,
-      switchEpgDialogChannel, closeEpgDialog, pokePanelTimer, handleDigit, toggleFavCurrent,
+    [deviceType, epgDialogChannel, reservationReminder, isPanelVisible, focusedChannel, channels, currentChannelIndex,
+      switchEpgDialogChannel, pokePanelTimer, handleDigit, toggleFavCurrent,
       selectChannelByIndex, openPanel, changeChannel, changeLine]
   );
 
@@ -829,7 +975,11 @@ export default function LiveScreen() {
     return (
       <TouchableOpacity
         activeOpacity={0.8}
-        onPress={() => setEpgDialogChannel(currentChannel)}
+        onPress={() => {
+          setEpgDialogChannel(currentChannel);
+          setEpgFocusedIndex(null);
+          setEpgFeedback(null);
+        }}
         onFocus={pokePanelTimer}
         style={dynamicStyles.panelCurrentInfo}
       >
@@ -998,7 +1148,12 @@ export default function LiveScreen() {
             <Text style={dynamicStyles.dialogEmpty}>暂无节目单</Text>
           ) : (
             <FlatList
+              // 换频道重挂列表：initialScrollIndex 与首选焦点（正在播行）
+              // 只在挂载时生效，不重挂左右切台后焦点/滚动停在旧频道位置
+              key={epgDialogChannel.id}
               data={programmes}
+              // 焦点行/预约状态变化要重渲染行（FlatList 默认只看 data 引用）
+              extraData={`${epgFocusedIndex}|${reservations.length}|${nowMs}`}
               keyExtractor={(item, index) => `${item.startAt}-${index}`}
               initialScrollIndex={currentProgIndex > 0 ? currentProgIndex : 0}
               initialNumToRender={50}
@@ -1006,37 +1161,138 @@ export default function LiveScreen() {
               showsVerticalScrollIndicator={false}
               renderItem={({ item, index }) => {
                 const isCurrent = item.startAt <= nowMs && nowMs < item.endAt;
+                const isFuture = item.startAt > nowMs;
+                const isFocused = epgFocusedIndex === index;
+                const reserved = isFuture && isReserved(reservations, {
+                  channelName: epgDialogChannel.name,
+                  programmeTitle: item.title,
+                  startAt: item.startAt,
+                  endAt: item.endAt,
+                });
                 return (
                   <TouchableOpacity
-                    onPress={closeEpgDialog}
-                    onFocus={pokePanelTimer}
+                    onPress={() => handleEpgProgrammePress(epgDialogChannel, item)}
+                    onFocus={() => {
+                      setEpgFocusedIndex(index);
+                      pokePanelTimer();
+                    }}
+                    onBlur={() => {
+                      // 只清自己那行：焦点已移到下一行时旧行 blur 不能把新高亮抹掉
+                      setEpgFocusedIndex((prev) => (prev === index ? null : prev));
+                    }}
                     // 没有“正在播”的节目时（EPG 不覆盖当前时刻），焦点落第一行：
                     // 否则没有任何一行有首选焦点，电视上弹窗打开后焦点无处落
                     hasTVPreferredFocus={isCurrent || (currentProgIndex < 0 && index === 0)}
                     activeOpacity={0.8}
-                    style={[dynamicStyles.dialogRow, isCurrent && dynamicStyles.dialogRowCurrent]}
+                    style={[
+                      dynamicStyles.dialogRow,
+                      isCurrent && dynamicStyles.dialogRowCurrent,
+                      reserved && dynamicStyles.dialogRowReserved,
+                      // 焦点最后盖：绿底+白边，与普通行/正在播行/已预约行都拉开
+                      isFocused && dynamicStyles.dialogRowFocused,
+                    ]}
                   >
-                    <Text style={[dynamicStyles.dialogTime, isCurrent && dynamicStyles.dialogTextCurrent]}>
+                    <Text style={[
+                      dynamicStyles.dialogTime,
+                      isCurrent && dynamicStyles.dialogTextCurrent,
+                      isFocused && dynamicStyles.dialogTextFocused,
+                    ]}>
                       {`${formatProgrammeTime(item.startAt)} - ${formatProgrammeTime(item.endAt)}`}
                     </Text>
                     <Text
                       numberOfLines={1}
-                      style={[dynamicStyles.dialogProgramme, isCurrent && dynamicStyles.dialogTextCurrent]}
+                      style={[
+                        dynamicStyles.dialogProgramme,
+                        isCurrent && dynamicStyles.dialogTextCurrent,
+                        isFocused && dynamicStyles.dialogTextFocused,
+                      ]}
                     >
                       {item.title}
                     </Text>
                     {isCurrent && (
                       <View style={dynamicStyles.dialogRowProgressTrack}>
-                        <View style={[dynamicStyles.progressFill, { width: `${programmeProgress(item, nowMs) * 100}%` }]} />
+                        <View style={[isFocused ? dynamicStyles.progressFillLight : dynamicStyles.progressFill, { width: `${programmeProgress(item, nowMs) * 100}%` }]} />
                       </View>
+                    )}
+                    {isFuture && (
+                      <Text style={[
+                        dynamicStyles.dialogReserveBadge,
+                        reserved && dynamicStyles.dialogReserveBadgeOn,
+                        isFocused && !reserved && dynamicStyles.dialogReserveBadgeFocused,
+                      ]}>
+                        {reserved ? "✓ 已预约" : "预约"}
+                      </Text>
                     )}
                   </TouchableOpacity>
                 );
               }}
             />
           )}
+          {epgFeedback && (
+            <Text style={dynamicStyles.dialogFeedback} numberOfLines={2}>{epgFeedback}</Text>
+          )}
           <Text style={dynamicStyles.dialogHint}>
-            {deviceType === 'tv' ? "左右键切换频道 · 确认/返回关闭" : "点节目或空白处关闭"}
+            {deviceType === 'tv'
+              ? "上下选节目 · OK 预约/取消未来节目 · 左右切换频道 · 返回关闭"
+              : "点未来节目预约/取消 · 点正在播节目切台 · 点空白处关闭"}
+          </Text>
+        </View>
+      </View>
+    );
+  };
+
+  // ---------- 渲染：预约到时提醒 ----------
+
+  const renderReservationReminder = () => {
+    if (!reservationReminder) return null;
+    const { reservation, started } = reservationReminder;
+    return (
+      <View style={dynamicStyles.dialogOverlay}>
+        <View style={dynamicStyles.reminderBox}>
+          <Text style={dynamicStyles.reminderTitle}>
+            {started ? "预约节目已开始" : "预约节目即将开始"}
+          </Text>
+          <Text style={dynamicStyles.reminderProgramme} numberOfLines={2}>
+            {`${reservation.channelName} · ${formatProgrammeTime(reservation.startAt)}《${reservation.programmeTitle}》`}
+          </Text>
+          <View style={dynamicStyles.reminderButtonRow}>
+            <TouchableOpacity
+              ref={reminderGotoRef}
+              hasTVPreferredFocus
+              activeOpacity={0.8}
+              onFocus={() => setReminderFocusedButton('goto')}
+              onPress={handleReminderGoto}
+              style={[
+                dynamicStyles.reminderButton,
+                reminderFocusedButton === 'goto' && dynamicStyles.reminderButtonFocused,
+              ]}
+            >
+              <Text style={[
+                dynamicStyles.reminderButtonText,
+                reminderFocusedButton === 'goto' && dynamicStyles.reminderButtonTextFocused,
+              ]}>
+                立即前往
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onFocus={() => setReminderFocusedButton('ignore')}
+              onPress={handleReminderIgnore}
+              style={[
+                dynamicStyles.reminderButton,
+                reminderFocusedButton === 'ignore' && dynamicStyles.reminderButtonFocused,
+              ]}
+            >
+              <Text style={[
+                dynamicStyles.reminderButtonText,
+                reminderFocusedButton === 'ignore' && dynamicStyles.reminderButtonTextFocused,
+              ]}>
+                忽略
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={dynamicStyles.dialogHint}>
+            {deviceType === 'tv' ? "左右选按钮 · OK 确认 · 返回忽略" : "点“立即前往”切到该频道"}
           </Text>
         </View>
       </View>
@@ -1097,6 +1353,7 @@ export default function LiveScreen() {
       )}
       {renderPanel()}
       {renderEpgDialog()}
+      {renderReservationReminder()}
       {/* 提示消息放最后渲染，盖在面板之上（见 renderTempBar） */}
       {renderTempBar()}
     </>
@@ -1359,9 +1616,55 @@ const createResponsiveStyles = (
       alignItems: "center",
       paddingHorizontal: 10,
       borderRadius: 6,
+      // 预留边框宽度：焦点行加白边时行高/文字不跳动
+      borderWidth: 2,
+      borderColor: "transparent",
     },
     dialogRowCurrent: {
       backgroundColor: "rgba(0, 187, 94, 0.25)",
+    },
+    // 已预约行（未聚焦）：淡橙底，一眼能数出预约了哪几档
+    dialogRowReserved: {
+      backgroundColor: "rgba(255, 149, 0, 0.18)",
+    },
+    // 焦点行强高亮：实绿底 + 白边（与频道卡片焦点同色系），
+    // 普通行透明底、正在播淡绿底、已预约淡橙底，都不会混
+    dialogRowFocused: {
+      backgroundColor: colors.primary,
+      borderColor: "#fff",
+    },
+    dialogTextFocused: {
+      color: "#fff",
+      fontWeight: "bold",
+    },
+    dialogReserveBadge: {
+      color: "rgba(255, 255, 255, 0.65)",
+      fontSize: isTV ? 15 : 13,
+      fontWeight: "bold",
+      borderWidth: 1,
+      borderColor: "rgba(255, 255, 255, 0.4)",
+      borderRadius: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      marginLeft: 8,
+      overflow: "hidden",
+    },
+    // 已预约徽标：实橙底白字，选没选不用猜
+    dialogReserveBadgeOn: {
+      color: "#fff",
+      backgroundColor: "#ff9500",
+      borderColor: "#ff9500",
+    },
+    dialogReserveBadgeFocused: {
+      color: "#fff",
+      borderColor: "#fff",
+    },
+    dialogFeedback: {
+      color: "#ffb340",
+      fontSize: isTV ? 16 : 14,
+      fontWeight: "bold",
+      textAlign: "center",
+      marginTop: 12,
     },
     dialogTime: {
       color: "rgba(255, 255, 255, 0.7)",
@@ -1390,6 +1693,55 @@ const createResponsiveStyles = (
       fontSize: isTV ? 14 : 12,
       textAlign: "center",
       marginTop: 12,
+    },
+    // ---------- 预约到时提醒 ----------
+    reminderBox: {
+      width: isMobile ? "92%" : isTablet(deviceType) ? "60%" : "45%",
+      backgroundColor: "rgba(20, 20, 20, 0.97)",
+      borderRadius: 12,
+      borderWidth: 2,
+      borderColor: "#ff9500",
+      padding: isTV ? 28 : 18,
+      alignItems: "center",
+    },
+    reminderTitle: {
+      color: "#ffb340",
+      fontSize: isTV ? 26 : 20,
+      fontWeight: "bold",
+      textAlign: "center",
+    },
+    reminderProgramme: {
+      color: "#fff",
+      fontSize: isTV ? 20 : 16,
+      textAlign: "center",
+      marginTop: 10,
+    },
+    reminderButtonRow: {
+      flexDirection: "row",
+      marginTop: 20,
+    },
+    reminderButton: {
+      minWidth: isTV ? 160 : 120,
+      paddingHorizontal: 20,
+      paddingVertical: isTV ? 12 : 10,
+      borderRadius: 8,
+      borderWidth: 2,
+      borderColor: "rgba(255, 255, 255, 0.4)",
+      backgroundColor: "rgba(255, 255, 255, 0.08)",
+      marginHorizontal: 8,
+      alignItems: "center",
+    },
+    reminderButtonFocused: {
+      backgroundColor: colors.primary,
+      borderColor: "#fff",
+    },
+    reminderButtonText: {
+      color: "#fff",
+      fontSize: isTV ? 19 : 16,
+      fontWeight: "bold",
+    },
+    reminderButtonTextFocused: {
+      color: "#fff",
     },
     // ---------- 触摸设备开面板按钮 ----------
     openPanelFab: {

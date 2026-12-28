@@ -6,6 +6,13 @@ import { Logger } from '@/utils/Logger';
 import { DEFAULT_VOD_CONFIG_URL } from '@/utils/vodConfig';
 import { migrateLegacyDomainUrl, migrateVodConfigUrl } from '@/utils/legacyDomain';
 import { utf8ByteLength } from '../utils/utf8ByteLength';
+import {
+  LiveReservation,
+  pruneExpiredReservations,
+  removeReservation,
+  sanitizeReservations,
+  toggleReservation,
+} from '@/utils/liveReservation';
 import type { EpgData } from "./epg";
 
 const logger = Logger.withTag('Storage');
@@ -22,6 +29,7 @@ const STORAGE_KEYS = {
   EPG_CACHE_PREFIX: "mytv_epg_cache_",
   LIVE_LAST_CHANNEL: "mytv_live_last_channel",
   LIVE_FAV_CHANNELS: "mytv_live_fav_channels",
+  LIVE_RESERVATIONS: "mytv_live_reservations",
 } as const;
 
 /** 内置默认直播源：打开直播直接可用，不用用户手动填 M3U 地址。
@@ -746,6 +754,51 @@ export class LiveChannelPrefsManager {
 
   static isFavChannels(favs: LiveLastChannel[], url: string): boolean {
     return favs.some((c) => c.url === url);
+  }
+}
+
+export type { LiveReservation };
+
+/**
+ * 直播节目预约（本地存储，与收藏频道同一套 AsyncStorage + 写串行）。
+ * 读出时校验脏数据并清理已结束的预约；写操作整段进写队列，
+ * 连按 OK 两次不会读到同一旧快照把取消吞掉。
+ */
+export class LiveReservationManager {
+  static async getAll(nowMs: number = Date.now()): Promise<LiveReservation[]> {
+    try {
+      const data = await AsyncStorage.getItem(STORAGE_KEYS.LIVE_RESERVATIONS);
+      if (!data) return [];
+      return pruneExpiredReservations(sanitizeReservations(JSON.parse(data)), nowMs);
+    } catch (error) {
+      logger.info("Failed to get live reservations:", error);
+      return [];
+    }
+  }
+
+  /** 切换一条预约，返回切换后的全表与本次是加入还是取消 */
+  static async toggle(
+    item: LiveReservation,
+  ): Promise<{ list: LiveReservation[]; added: boolean }> {
+    return enqueueLocalWrite(async () => {
+      const current = await this.getAll();
+      const result = toggleReservation(current, item);
+      await AsyncStorage.setItem(
+        STORAGE_KEYS.LIVE_RESERVATIONS,
+        JSON.stringify(result.list),
+      );
+      return result;
+    });
+  }
+
+  /** 按唯一键删除一条（提醒弹过后调用，防重复弹），返回删除后的全表 */
+  static async remove(key: string): Promise<LiveReservation[]> {
+    return enqueueLocalWrite(async () => {
+      const current = await this.getAll();
+      const next = removeReservation(current, key);
+      await AsyncStorage.setItem(STORAGE_KEYS.LIVE_RESERVATIONS, JSON.stringify(next));
+      return next;
+    });
   }
 }
 
