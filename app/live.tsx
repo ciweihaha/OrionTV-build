@@ -352,7 +352,6 @@ export default function LiveScreen() {
     };
     // 只在面板开关时跑：channels/currentChannelIndex 经 ref 读最新值，
     // 入依赖会在面板打开期间换台/刷新时反复抢焦点
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPanelVisible, deviceType]);
 
   const closePanel = useCallback(() => {
