@@ -1,0 +1,147 @@
+name: Build Test
+
+# 测试版专用构建：只出包，不发版。
+# 不改版本号：直接使用仓库当前 package.json 中的版本号，包名保持
+# com.oriontv 不变；versionCode 也保持和正式构建一致（不设置）。
+# 不要在这里加 Create Release / 打 tag / 上传 R2 的步骤。
+# 正式发版只走 build-apk.yml（master 分支），本工作流绝不触发 build-apk。
+#
+# 测试包同样用 release keystore 签名（与正式版同签名），否则正式版装不上
+# 去（签名不一致必须先卸载测试版）。签名机制与 build-apk.yml 相同，见
+# docs/release-signing.md。
+
+on:
+  workflow_dispatch:
+
+# 只读权限：本工作流不创建 Release，不需要写权限。
+permissions:
+  contents: read
+
+# 测试构建可被新一次触发取代（不像正式发版需要排队跑完）。
+concurrency:
+  group: build-test
+  cancel-in-progress: true
+
+jobs:
+  test_build:
+    name: Build Android TV Test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # 签名 Secret 缺失时直接失败，绝不静默出 debug 签名包（否则正式版
+      # 无法覆盖安装它）。Secret 值不打印，只检查是否为空。
+      - name: Check release signing secrets
+        run: |
+          missing=""
+          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing release signing secret(s):$missing — see docs/release-signing.md"
+            exit 1
+          fi
+          echo "All 4 release signing secrets are set."
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Get version from package.json
+        id: package-version
+        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
+
+      - name: Setup JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: "zulu"
+          java-version: "17"
+
+      # 缓存 Gradle 发行版与依赖（同 build-apk.yml 的 M5 修复）。
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      # 唯一一次 prebuild：`yarn build` 内部也会 prebuild（且带 --clean），
+      # 旧流程先单独跑 `yarn prebuild` 再跑 `yarn build`，第一次 prebuild
+      # 被完整浪费（同 build-apk.yml 的 M5 修复）。这里拆成 prebuild 与
+      # gradle 两步，中间插入 keystore 还原。
+      - name: Prebuild TV App
+        run: yarn prebuild
+
+      - name: Restore release keystore
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          chmod 600 android/app/release.keystore
+          keytool -list -keystore android/app/release.keystore \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_KEY_ALIAS"
+          grep -q 'ORIONTV_RELEASE_STORE_FILE' android/app/build.gradle \
+            || { echo "::error::Release signing was not injected into android/app/build.gradle (withReleaseSigning plugin)"; exit 1; }
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+
+      # 签名配置经 ORG_GRADLE_PROJECT_* 环境变量传给 Gradle（见 build-apk.yml
+      # 注释：避免密码里的特殊字符被 gradle.properties 语法误解析）。
+      - name: Build TV APK
+        run: cd android && ./gradlew assembleRelease
+        env:
+          ORG_GRADLE_PROJECT_ORIONTV_RELEASE_STORE_FILE: release.keystore
+          ORG_GRADLE_PROJECT_ORIONTV_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_ORIONTV_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_ORIONTV_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      # Per-ABI splits (plugins/withApkSplits.js) produce
+      # app-universal-release.apk plus app-<abi>-release.apk per ABI:
+      # verify every APK, not just the universal one.
+      - name: Verify APKs are not debug-signed
+        run: |
+          OUT="android/app/build/outputs/apk/release"
+          ls -la "$OUT"/*.apk
+          for APK in "$OUT"/app*.apk; do
+            keytool -printcert -jarfile "$APK" > /tmp/apk-cert.txt
+            echo "== $APK: $(grep -i 'Owner:' /tmp/apk-cert.txt | head -1)"
+            if grep -qi 'Android Debug' /tmp/apk-cert.txt; then
+              echo "::error::$APK is signed with the Android debug key — release signing did not apply."
+              exit 1
+            fi
+          done
+          echo "All APKs are signed with a non-debug certificate."
+
+      - name: Rename APK files
+        run: |
+          VERSION=${{ steps.package-version.outputs.version }}
+          mkdir -p artifacts
+          OUT="android/app/build/outputs/apk/release"
+          cp "$OUT/app-universal-release.apk" "artifacts/orionTV.${VERSION}-test.apk"
+          # Fail-closed: a missing split APK means the splits plugin did
+          # not apply — fail here rather than uploading a partial set.
+          for abi in arm64-v8a armeabi-v7a; do
+            cp "$OUT/app-${abi}-release.apk" "artifacts/orionTV.${VERSION}-test-${abi}.apk"
+          done
+          ls -la artifacts/
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd artifacts
+          for f in *.apk; do sha256sum "$f" > "$f.sha256"; done
+          cat *.sha256
+
+      - name: Upload test APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oriontv-${{ steps.package-version.outputs.version }}-test
+          path: artifacts/
