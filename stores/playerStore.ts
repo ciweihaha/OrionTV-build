@@ -33,6 +33,10 @@ let seekTargetMillis: number | null = null;
  */
 let handlingErrorUrl: string | null = null; // 保存“加载代次 + URL”，避免旧请求清理新一代的错误锁
 
+// 播放记录节流定时器：reset 时必须清掉，否则旧定时器会在新视频播放
+// 中途触发，把新视频的 _isRecordSaveThrottled 提前清掉（第 24 轮）
+let recordSaveThrottleTimer: ReturnType<typeof setTimeout> | null = null;
+
 interface Episode {
   url: string;
   title: string;
@@ -459,7 +463,8 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         return;
       }
       set({ _isRecordSaveThrottled: true });
-      setTimeout(() => {
+      recordSaveThrottleTimer = setTimeout(() => {
+        recordSaveThrottleTimer = null;
         set({ _isRecordSaveThrottled: false });
       }, RECORD_SAVE_THROTTLE_MS);
     }
@@ -521,21 +526,29 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
 
-    // 片头自动跳过：每集只跳一次（开关默认开启，可在设置里关闭）
-    if (
+    // 片头自动跳过：每集只跳一次（开关默认开启，可在设置里关闭）。
+    // 位置已在片头结束点之后（断点续播在片头后、或手动快进越过片头）时
+    // 也要置位 introSkipped：原来只在真正执行跳过时置位，断点在片头后
+    // 的用户手动拉回片头想重看，会被下面的跳过逻辑立刻再跳走，片头
+    // 永远看不了（第 24 轮）。
+    const introEndInEpisode =
       autoSkipIntro &&
-      effectiveIntroEnd &&
+      !!effectiveIntroEnd &&
       effectiveIntroEnd > 0 &&
-      newStatus.durationMillis &&
-      effectiveIntroEnd < newStatus.durationMillis &&
+      !!newStatus.durationMillis &&
+      effectiveIntroEnd < newStatus.durationMillis;
+    if (introEndInEpisode && !introSkipped && newStatus.positionMillis >= (effectiveIntroEnd as number)) {
+      set({ introSkipped: true });
+    } else if (
+      introEndInEpisode &&
       newStatus.isPlaying &&
-      newStatus.positionMillis < effectiveIntroEnd &&
+      newStatus.positionMillis < (effectiveIntroEnd as number) &&
       !introSkipped
     ) {
       let skipped = false;
       try {
         if (videoPlayer) {
-          videoPlayer.currentTime = effectiveIntroEnd / 1000;
+          videoPlayer.currentTime = (effectiveIntroEnd as number) / 1000;
           skipped = true;
         }
       } catch (error) {
@@ -551,7 +564,11 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       get()._savePlayRecord();
 
       const isNearEnd = newStatus.positionMillis / newStatus.durationMillis > 0.95;
-      if (isNearEnd && currentEpisodeIndex < episodes.length - 1 && !outroStartTime && nextEpisodeOverlayEnabled && !nextEpisodeDismissed) {
+      // 预告只在片尾自动切集真的会触发时才抑制：片尾标记超过本集片长
+      // 时自动切集不触发（上面的守卫），预告再被抑制，用户就失去点掉
+      // 预告/提前切集的入口（第 24 轮）
+      const outroWillTrigger = !!outroStartTime && outroStartTime < newStatus.durationMillis;
+      if (isNearEnd && currentEpisodeIndex < episodes.length - 1 && !outroWillTrigger && nextEpisodeOverlayEnabled && !nextEpisodeDismissed) {
         set({ showNextEpisodeOverlay: true });
       } else {
         set({ showNextEpisodeOverlay: false });
@@ -610,6 +627,12 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       clearTimeout(seekTimeout);
     }
     seekTargetMillis = null;
+    // 节流定时器同理：不清的话旧定时器会在新视频中途把节流标志提前
+    // 清掉（第 24 轮，见 recordSaveThrottleTimer 注释）
+    if (recordSaveThrottleTimer) {
+      clearTimeout(recordSaveThrottleTimer);
+      recordSaveThrottleTimer = null;
+    }
     // 代次 +1：在飞的 loadVideo/handleVideoError 回落看到代次变了就作废，
     // 迟到的回落不会污染新打开的视频。同时清 handlingErrorUrl，否则窗口
     // 期内重开同一视频再报错会被误判为“重复处理”而无回落。
