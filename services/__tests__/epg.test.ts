@@ -66,6 +66,10 @@ describe('parseEpgTime', () => {
     expect(parseEpgTime('20261112080000 +0860')).toBe(0);
     expect(parseEpgTime('20261112080000 +1401')).toBe(0);
     expect(parseEpgTime('20261112080000 -1500')).toBe(0);
+    // 负侧下限是 -12:00 不是 -14:00（第 21 轮）：-1201/-1300/-1400 同样是脏偏移
+    expect(parseEpgTime('20261112080000 -1201')).toBe(0);
+    expect(parseEpgTime('20261112080000 -1300')).toBe(0);
+    expect(parseEpgTime('20261112080000 -1400')).toBe(0);
     // 边界合法偏移照常解析：+1400、-1200、+1345
     expect(parseEpgTime('20261112080000 +1400')).toBe(Date.UTC(2026, 10, 11, 18, 0, 0));
     expect(parseEpgTime('20261112080000 -1200')).toBe(Date.UTC(2026, 10, 12, 20, 0, 0));

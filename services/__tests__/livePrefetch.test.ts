@@ -1,6 +1,7 @@
 // 相邻频道清单预取（2026-12-27 直播卡顿排查）：只拉 .m3u8、
 // TTL 内去重、失败静默。凤凰 FLV 长连接绝不能被 fetch。
 import {
+  LIVE_PREFETCH_MAX_TRACKED,
   LIVE_PREFETCH_TTL_MS,
   isPrefetchablePlaylistUrl,
   prefetchLivePlaylists,
@@ -76,6 +77,29 @@ describe('prefetchLivePlaylists', () => {
       prefetchLivePlaylists([url]);
       await flush();
       expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('去重表封顶（第 21 轮）：超上限淘汰最旧，最新条目仍去重', async () => {
+    const nowSpy = jest.spyOn(Date, 'now');
+    try {
+      // 用远未来时间让此前测试的条目全部过期、先被清理，不干扰计数
+      nowSpy.mockReturnValue(2_000_000_000_000);
+      const urls = Array.from(
+        { length: LIVE_PREFETCH_MAX_TRACKED + 10 },
+        (_, i) => `https://example.test/cap-${i}.m3u8`,
+      );
+      prefetchLivePlaylists(urls);
+      await flush();
+      expect(fetchMock).toHaveBeenCalledTimes(urls.length);
+
+      // 最旧的已被淘汰：TTL 内再预取会重新 fetch；最新的仍在表内被去重
+      prefetchLivePlaylists([urls[0], urls[urls.length - 1]]);
+      await flush();
+      expect(fetchMock).toHaveBeenCalledTimes(urls.length + 1);
+      expect(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]).toBe(urls[0]);
     } finally {
       nowSpy.mockRestore();
     }

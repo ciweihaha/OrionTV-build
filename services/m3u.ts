@@ -255,6 +255,22 @@ const LIVE_PREFETCH_MAX_BYTES = 256 * 1024;
 
 const prefetchLastAt = new Map<string, number>();
 const prefetchInFlight = new Set<string>();
+/** 预取去重表上限：带签名参数的清单地址会不断换新 URL，长开直播页时
+ *  旧条目若永不清理，Map 只增不减（电视内存小）。超限先清过期条目，
+ *  仍超限按插入顺序淘汰最旧的（被淘汰的至多多预取一次，无功能影响）。 */
+export const LIVE_PREFETCH_MAX_TRACKED = 512;
+
+function prunePrefetchTracking(now: number): void {
+  if (prefetchLastAt.size < LIVE_PREFETCH_MAX_TRACKED) return;
+  for (const [url, at] of prefetchLastAt) {
+    if (now - at >= LIVE_PREFETCH_TTL_MS) prefetchLastAt.delete(url);
+  }
+  while (prefetchLastAt.size >= LIVE_PREFETCH_MAX_TRACKED) {
+    const oldest = prefetchLastAt.keys().next().value;
+    if (oldest === undefined) break;
+    prefetchLastAt.delete(oldest);
+  }
+}
 
 /** 是否是可预取的 HLS 清单地址（http/https 且路径以 .m3u8 结尾） */
 export function isPrefetchablePlaylistUrl(url: string | null | undefined): url is string {
@@ -275,6 +291,10 @@ export function prefetchLivePlaylists(urls: readonly (string | null | undefined)
     if (prefetchInFlight.has(url)) continue;
     const last = prefetchLastAt.get(url);
     if (last !== undefined && now - last < LIVE_PREFETCH_TTL_MS) continue;
+    // 刷新已有条目不占新名额；只有新 URL 入表前才需要腾位置。
+    // 刷新时先删再写，把条目挪到队尾，避免刚刷新的被当最旧淘汰。
+    if (last === undefined) prunePrefetchTracking(now);
+    else prefetchLastAt.delete(url);
     prefetchLastAt.set(url, now);
     prefetchInFlight.add(url);
     void (async () => {
