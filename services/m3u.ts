@@ -16,6 +16,14 @@ export interface Channel {
   urls: string[];
 }
 
+/** 频道数上限：正常列表几百台，脏列表封顶防渲染/内存失控。
+ *  磁盘缓存读出（sanitizeCachedChannels）与网络解析（parseM3U）同口径：
+ *  以前只有缓存路径封顶，网络拉到的超大列表（5MB 内可塞数万台）会
+ *  全量进列表渲染，电视上直接卡死。 */
+const MAX_CHANNELS = 10_000;
+/** 单频道线路上限：同名合并正常几条，脏列表封顶（同上，两条路径同口径） */
+const MAX_CHANNEL_URLS = 20;
+
 export const parseM3U = (m3uText: string): Channel[] => {
   const parsedChannels: Channel[] = [];
   // 同一个流地址在列表里出现多次时只留第一条：重复行会让直播列表出现
@@ -101,16 +109,20 @@ function mergeSameNameChannels(channels: Channel[]): Channel[] {
     // 无名频道（name 为 'Unknown' 兜底值）不参与合并：所有无名频道
     // 都叫 'Unknown'，按名合并会把它们并成一条，台就丢了。
     if (ch.name === 'Unknown') {
-      merged.push(ch);
+      if (merged.length < MAX_CHANNELS) merged.push(ch);
       continue;
     }
     const existing = byName.get(ch.name);
     if (!existing) {
+      // 合并结果封顶（与磁盘缓存读出同口径）：超限后新台名不再入表，
+      // 已入表频道的后续线路仍可并入（至 urls 上限）
+      if (merged.length >= MAX_CHANNELS) continue;
       byName.set(ch.name, ch);
       merged.push(ch);
       continue;
     }
     for (const u of ch.urls) {
+      if (existing.urls.length >= MAX_CHANNEL_URLS) break;
       if (!existing.urls.includes(u)) existing.urls.push(u);
     }
     if (!existing.tvgId && ch.tvgId) existing.tvgId = ch.tvgId;
@@ -119,10 +131,6 @@ function mergeSameNameChannels(channels: Channel[]): Channel[] {
   return merged;
 }
 
-/** 磁盘缓存频道数上限：正常列表几百台，脏缓存封顶防渲染/内存失控 */
-const MAX_CACHED_CHANNELS = 10_000;
-/** 单频道线路上限：同名合并正常几条，脏缓存封顶 */
-const MAX_CHANNEL_URLS = 20;
 
 const asString = (v: unknown, fallback: string): string =>
   typeof v === 'string' && v ? v : fallback;
@@ -159,7 +167,7 @@ export function sanitizeCachedChannels(raw: unknown): Channel[] {
     const ch = item as Partial<Channel>;
     if (typeof ch.url !== 'string' || !ch.url) continue;
     channels.push(normalizeChannel({ ...ch, url: ch.url }));
-    if (channels.length >= MAX_CACHED_CHANNELS) break;
+    if (channels.length >= MAX_CHANNELS) break;
   }
   return channels;
 }

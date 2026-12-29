@@ -143,15 +143,25 @@ function textFromMatch(m: RegExpExecArray | null): string {
  * 解析 XMLTV 文本。容错：单条节目解析失败只跳过这一条，不拖垮整个节目单；
  * 没有节目的频道也保留（显示“暂无节目”而不是查不到频道）。
  */
+/** 频道/节目数上限：正常 55 台、每台每天几十条，脏数据封顶。
+ *  磁盘缓存读出（sanitizeEpgData）与网络解析（parseEpgXml）同口径：
+ *  以前只有缓存路径封顶，网络拉到的节目单（5MB 内可塞数万条节目）
+ *  会全量进内存并逐台排序。 */
+const MAX_EPG_CHANNELS = 2_000;
+const MAX_PROGRAMMES_PER_CHANNEL = 1_000;
+
 export function parseEpgXml(xml: string): EpgData {
   const channels: Record<string, EpgChannel> = {};
 
+  let channelCount = 0;
   CHANNEL_BLOCK_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = CHANNEL_BLOCK_RE.exec(xml)) !== null) {
     const id = m[1].trim();
     if (!id) continue;
     if (!channels[id]) {
+      if (channelCount >= MAX_EPG_CHANNELS) continue;
+      channelCount += 1;
       const name = textFromMatch(DISPLAY_NAME_RE.exec(m[2]));
       channels[id] = { id, name: name || id, programmes: [] };
     }
@@ -173,10 +183,14 @@ export function parseEpgXml(xml: string): EpgData {
       endAt: parseEpgTime(attrs.stop ?? ''),
     };
     if (!channelId || !title || !isUsableProgramme(programme)) continue;
-    // 节目单里出现但 <channel> 段没声明的台也收下（名字用 id 兜底）
+    // 节目单里出现但 <channel> 段没声明的台也收下（名字用 id 兜底）；
+    // 频道总数与单台节目数封顶（与磁盘缓存读出同口径），超限跳过本条
     if (!channels[channelId]) {
+      if (channelCount >= MAX_EPG_CHANNELS) continue;
+      channelCount += 1;
       channels[channelId] = { id: channelId, name: channelId, programmes: [] };
     }
+    if (channels[channelId].programmes.length >= MAX_PROGRAMMES_PER_CHANNEL) continue;
     channels[channelId].programmes.push(programme);
   }
 
@@ -304,9 +318,6 @@ async function fetchAndParseEpg(epgUrl: string): Promise<EpgData | null> {
   }
 }
 
-/** 磁盘缓存频道/节目数上限：正常 55 台、每台每天几十条，脏缓存封顶 */
-const MAX_CACHED_EPG_CHANNELS = 2_000;
-const MAX_CACHED_PROGRAMMES = 1_000;
 
 /** 磁盘缓存读出校验（第 7 轮）：原来只判 channels 是 object，数组也过、
  *  programmes 非数组/台名非字符串/时间非数字都会让上层崩。逐项过滤：
@@ -333,7 +344,7 @@ export function sanitizeEpgData(raw: unknown): EpgData {
           prog.endAt <= prog.startAt
         ) continue;
         programmes.push({ title: prog.title, startAt: prog.startAt, endAt: prog.endAt });
-        if (programmes.length >= MAX_CACHED_PROGRAMMES) break;
+        if (programmes.length >= MAX_PROGRAMMES_PER_CHANNEL) break;
       }
     }
     programmes.sort((x, y) => x.startAt - y.startAt);
@@ -342,7 +353,7 @@ export function sanitizeEpgData(raw: unknown): EpgData {
       name: typeof ch.name === 'string' && ch.name ? ch.name : id,
       programmes,
     };
-    if (Object.keys(channels).length >= MAX_CACHED_EPG_CHANNELS) break;
+    if (Object.keys(channels).length >= MAX_EPG_CHANNELS) break;
   }
   return { channels };
 }

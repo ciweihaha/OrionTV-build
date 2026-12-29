@@ -114,3 +114,30 @@ https://example.test/a2.m3u8
     expect(channels[0].urls).toEqual(['https://example.test/a.m3u8', 'https://example.test/a2.m3u8']);
   });
 });
+
+describe('parseM3U 网络解析封顶（第 22 轮，与磁盘缓存同口径）', () => {
+  it('同名频道线路封顶 20 条', () => {
+    const lines = ['#EXTM3U'];
+    for (let i = 0; i < 30; i++) {
+      lines.push('#EXTINF:-1,台A', `https://example.test/a${i}.m3u8`);
+    }
+    const channels = parseM3U(lines.join('\n'));
+    expect(channels).toHaveLength(1);
+    expect(channels[0].urls).toHaveLength(20);
+    expect(channels[0].urls[0]).toBe('https://example.test/a0.m3u8');
+  });
+
+  it('频道总数封顶 10000 台，超限后已入表频道线路仍可并入', () => {
+    const lines = ['#EXTM3U', '#EXTINF:-1,台0', 'https://example.test/0.m3u8'];
+    for (let i = 1; i < 10005; i++) {
+      lines.push(`#EXTINF:-1,台${i}`, `https://example.test/${i}.m3u8`);
+    }
+    lines.push('#EXTINF:-1,台0', 'https://example.test/0b.m3u8');
+    const channels = parseM3U(lines.join('\n'));
+    expect(channels).toHaveLength(10000);
+    expect(channels[0].urls).toEqual([
+      'https://example.test/0.m3u8',
+      'https://example.test/0b.m3u8',
+    ]);
+  });
+});

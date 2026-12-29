@@ -303,3 +303,31 @@ describe('parseEpgXml CDATA 与 icon-first 频道（第 5 轮）', () => {
     expect(data.channels.cctv1.programmes[0].title).toBe('节目 \u{1F600}');
   });
 });
+
+describe('parseEpgXml 网络解析封顶（第 22 轮，与磁盘缓存同口径）', () => {
+  it('单台节目封顶 1000 条', () => {
+    const parts = ['<tv><channel id="cctv1"><display-name>CCTV-1</display-name></channel>'];
+    for (let i = 0; i < 1010; i++) {
+      const hh = String(i % 24).padStart(2, '0');
+      parts.push(
+        `<programme channel="cctv1" start="20261112${hh}0000 +0800" stop="20261112${hh}3000 +0800"><title>节目${i}</title></programme>`,
+      );
+    }
+    parts.push('</tv>');
+    const data = parseEpgXml(parts.join('\n'));
+    expect(data.channels.cctv1.programmes).toHaveLength(1000);
+  });
+
+  it('频道总数封顶 2000 台（节目里出现的新台也计入）', () => {
+    const parts = ['<tv>'];
+    for (let i = 0; i < 2010; i++) {
+      parts.push(
+        `<programme channel="ch${i}" start="20261112080000 +0800" stop="20261112090000 +0800"><title>节目</title></programme>`,
+      );
+    }
+    parts.push('</tv>');
+    const data = parseEpgXml(parts.join('\n'));
+    expect(Object.keys(data.channels)).toHaveLength(2000);
+    expect(data.channels.ch0.programmes).toHaveLength(1);
+  });
+});
