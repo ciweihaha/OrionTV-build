@@ -48,7 +48,12 @@ export function filterServerReliableGroups(groups: AggFilterGroup[]): ReliableAg
   // 非数组时直接返回空组，绝不能让 .filter 抛 TypeError 把首页列表拖垮。
   if (!Array.isArray(groups)) return [];
   const keep = new Set<string>(SERVER_RELIABLE_FILTER_KEYS);
-  return groups.filter((g): g is ReliableAggFilterGroup => keep.has(g.key));
+  // 条目级防御：缓存/旧数据里混进 null 或 value 非数组的组时，
+  // 读 g.key / 面板渲染 group.value 会 TypeError 把首页拖垮，一律剔除。
+  return groups.filter(
+    (g): g is ReliableAggFilterGroup =>
+      !!g && typeof g === "object" && keep.has(g.key) && Array.isArray(g.value),
+  );
 }
 
 export interface FilterOption {

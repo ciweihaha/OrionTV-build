@@ -111,4 +111,13 @@ describe("filterServerReliableGroups（只留服务端可靠的 4 组）", () =>
     expect(filterServerReliableGroups(undefined as any)).toEqual([]);
     expect(filterServerReliableGroups(null as any)).toEqual([]);
   });
+
+  it("组里混进 null/value 非数组条目时剔除，绝不抛 TypeError", () => {
+    const dirty = [
+      null,
+      { key: "area", name: "地区", value: "bad" },
+      { key: "year", name: "年代", value: [{ n: "全部", v: "" }] },
+    ] as any;
+    expect(filterServerReliableGroups(dirty).map((g) => g.key)).toEqual(["year"]);
+  });
 });

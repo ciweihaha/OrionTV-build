@@ -542,8 +542,8 @@ describe("API.getAggCategory filters 字典归一化（v1.7.8 真机复现）", 
     expect((res.filters as any[])[0].key).toBe("area");
   });
 
-  it("数组 filters 原样透传", async () => {
-    const arr = [{ key: "area", name: "地区", value: [] }];
+  it("数组 filters 清洗后保留（空选项组剔除）", async () => {
+    const arr = [{ key: "area", name: "地区", value: [{ n: "全部", v: "" }] }];
     fetchMock.mockResolvedValue(makeResponse(200, { code: 1, list: [], filters: arr }));
     const res = await api.getAggCategory(1, 1);
     expect(res.filters).toEqual(arr);
@@ -551,7 +551,7 @@ describe("API.getAggCategory filters 字典归一化（v1.7.8 真机复现）", 
 
   it("字典里没有请求分类的键时把所有组拼起来兜底", async () => {
     fetchMock.mockResolvedValue(
-      makeResponse(200, { code: 1, list: [], filters: { "9": [{ key: "area", name: "地区", value: [] }] } }),
+      makeResponse(200, { code: 1, list: [], filters: { "9": [{ key: "area", name: "地区", value: [{ n: "全部", v: "" }] }] } }),
     );
     const res = await api.getAggCategory(1, 1);
     expect(res.filters).toHaveLength(1);

@@ -1,4 +1,4 @@
-import { API } from "../api";
+import { API, normalizeAggFilterGroups } from "../api";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
   setItem: jest.fn(async () => undefined),
@@ -137,5 +137,42 @@ describe("API 列表脏数据清洗（第 11 轮）", () => {
     fetchMock.mockResolvedValue(makeResponse({ results: many }));
     const res = await api.searchVideos("片");
     expect(res.results.length).toBeLessThanOrEqual(1000);
+  });
+
+  it("normalizeAggFilterGroups：null 组/未知 key/value 非数组剔除，不抛 TypeError", () => {
+    const groups = normalizeAggFilterGroups(
+      [
+        null,
+        "oops",
+        { key: "bogus", name: "未知", value: [{ n: "全部", v: "" }] },
+        { key: "area", name: "地区", value: "bad" },
+        { key: "year", name: "年代", value: [null, { n: "全部", v: "" }, { n: 2024, v: 2024 }] },
+      ],
+      1,
+    );
+    expect(groups).toEqual([
+      { key: "year", name: "年代", value: [{ n: "全部", v: "" }, { n: "2024", v: "2024" }] },
+    ]);
+  });
+
+  it("normalizeAggFilterGroups：同 key 重复组只留第一组，同组同 v 只留第一个", () => {
+    const groups = normalizeAggFilterGroups(
+      {
+        "1": [
+          { key: "area", name: "地区", value: [{ n: "全部", v: "" }, { n: "香港", v: "香港" }, { n: "港区", v: "香港" }] },
+          { key: "area", name: "地区2", value: [{ n: "台湾", v: "台湾" }] },
+        ],
+      },
+      1,
+    );
+    expect(groups).toEqual([
+      { key: "area", name: "地区", value: [{ n: "全部", v: "" }, { n: "香港", v: "香港" }] },
+    ]);
+  });
+
+  it("normalizeAggFilterGroups：单组选项封顶 200，防面板渲染被脏数据打爆", () => {
+    const many = Array.from({ length: 500 }, (_, i) => ({ n: `选项${i}`, v: `v${i}` }));
+    const groups = normalizeAggFilterGroups([{ key: "lang", name: "语言", value: many }], 1);
+    expect(groups[0].value).toHaveLength(200);
   });
 });

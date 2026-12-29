@@ -84,16 +84,63 @@ export type NormalizedAggCategoryResponse = Omit<AggCategoryResponse, "filters">
  * 绝不能把原样对象透传给下游——filterServerReliableGroups 的 .filter
  * 会在对象上抛 TypeError，首页列表直接加载失败（v1.7.7 真机复现）。
  */
+// 筛选组条目清洗：归一化此前只解决“对象还是数组”的形状，条目原样透传——
+// 组里混进 null 时下游 filterServerReliableGroups 读 g.key 直接 TypeError，
+// 首页加载失败；value 非数组/选项为 null 时面板渲染 item.n 同样崩；
+// 同 key 重复组会让面板 React key 撞车；选项无封顶时 2MB 响应可塞数万个
+// 按钮进横向列表。在 API 边界统一清洗（与 list 条目同款做法），下游只见
+// 干净组：只认已知 6 个 key、同 key 只留第一组、每组选项封顶、
+// 同组同 v 只留第一个、n/v 归一化为字符串。
+const AGG_FILTER_GROUP_KEYS = new Set(["cate", "area", "year", "lang", "score", "order"]);
+const MAX_FILTER_OPTIONS_PER_GROUP = 200;
+
+function sanitizeAggFilterGroups(raw: unknown): AggFilterGroup[] {
+  if (!Array.isArray(raw)) return [];
+  const seenKeys = new Set<string>();
+  const out: AggFilterGroup[] = [];
+  for (const group of raw) {
+    if (!group || typeof group !== "object" || Array.isArray(group)) continue;
+    const g = group as Record<string, unknown>;
+    const key = typeof g.key === "string" ? g.key : "";
+    if (!AGG_FILTER_GROUP_KEYS.has(key) || seenKeys.has(key)) continue;
+    if (!Array.isArray(g.value)) continue;
+    const seenValues = new Set<string>();
+    const options: AggFilterOption[] = [];
+    for (const opt of g.value) {
+      if (options.length >= MAX_FILTER_OPTIONS_PER_GROUP) break;
+      if (!opt || typeof opt !== "object" || Array.isArray(opt)) continue;
+      const o = opt as Record<string, unknown>;
+      const n =
+        typeof o.n === "string" ? o.n.trim()
+        : typeof o.n === "number" && Number.isFinite(o.n) ? String(o.n)
+        : "";
+      if (!n) continue;
+      const v =
+        typeof o.v === "string" ? o.v
+        : typeof o.v === "number" && Number.isFinite(o.v) ? String(o.v)
+        : "";
+      if (seenValues.has(v)) continue;
+      seenValues.add(v);
+      options.push({ n, v });
+    }
+    if (options.length === 0) continue;
+    seenKeys.add(key);
+    const name = typeof g.name === "string" && g.name.trim() ? g.name.trim() : key;
+    out.push({ key: key as AggFilterGroup["key"], name, value: options });
+  }
+  return out;
+}
+
 export function normalizeAggFilterGroups(filters: unknown, t: number): AggFilterGroup[] {
-  if (Array.isArray(filters)) return filters as AggFilterGroup[];
+  if (Array.isArray(filters)) return sanitizeAggFilterGroups(filters);
   if (filters && typeof filters === "object") {
     const byType = (filters as Record<string, unknown>)[String(t)];
-    if (Array.isArray(byType)) return byType as AggFilterGroup[];
-    const all: AggFilterGroup[] = [];
+    if (Array.isArray(byType)) return sanitizeAggFilterGroups(byType);
+    const all: unknown[] = [];
     for (const v of Object.values(filters as Record<string, unknown>)) {
-      if (Array.isArray(v)) all.push(...(v as AggFilterGroup[]));
+      if (Array.isArray(v)) all.push(...v);
     }
-    return all;
+    return sanitizeAggFilterGroups(all);
   }
   return [];
 }
