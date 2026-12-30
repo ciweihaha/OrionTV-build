@@ -20,9 +20,14 @@ let restorePromise: Promise<void> | null = null;
 // 会话代次：logout 时 +1，restoreSession 成功写状态前校验代次——
 // 退出过程中在飞的自动登录完成时，代次已变，禁止把已退出的用户重新登入。
 let sessionGeneration = 0;
-// checkLoginStatus 并发去重与失败缓存
+// checkLoginStatus 并发去重与失败缓存（都按服务器地址隔离，第 25 轮：
+// 旧实现不分地址——旧服务器配置拉取失败后 30 秒内换地址，新服务器的
+// 登录检查被失败缓存挡下；旧检查在飞时换地址，新检查被去重吞掉。
+// _layout 只在 apiBaseUrl 变化时触发一次，错过就没人再触发，新服务器
+// 登录态永远不查。）
 let checkLoginPromise: Promise<void> | null = null;
-let lastConfigFailureAt = 0;
+let checkLoginUrl: string | null = null;
+let lastConfigFailure: { url: string; at: number } | null = null;
 
 interface AuthState {
   isLoggedIn: boolean;
@@ -45,13 +50,27 @@ const useAuthStore = create<AuthState>((set, get) => ({
       set({ isLoggedIn: false, isLoginModalVisible: false });
       return;
     }
-    // 失败缓存：30 秒内配置拉取失败过，直接跳过（不重试 3 次、不重复弹 Toast）。
-    if (Date.now() - lastConfigFailureAt < SERVER_CONFIG_FAILURE_CACHE_MS) {
+    // 失败缓存：同一服务器 30 秒内配置拉取失败过，直接跳过（不重试 3 次、
+    // 不重复弹 Toast）。换了地址不算——新服务器没失败过，必须查。
+    if (
+      lastConfigFailure &&
+      lastConfigFailure.url === apiBaseUrl &&
+      Date.now() - lastConfigFailure.at < SERVER_CONFIG_FAILURE_CACHE_MS
+    ) {
       return;
     }
     // 并发去重：切分类/切筛选时多个 fetchInitialData 同时调，只跑一次
-    // （与 restoreSession 的 restorePromise 同款）。
+    // （与 restoreSession 的 restorePromise 同款）。但在飞的是旧地址的
+    // 检查时不能吞掉新地址这次：等旧检查结束后再为新地址跑一遍
+    // （串行，避免两边交错写 isLoggedIn）。
+    if (checkLoginPromise && checkLoginUrl !== apiBaseUrl) {
+      return checkLoginPromise.then(
+        () => get().checkLoginStatus(apiBaseUrl),
+        () => get().checkLoginStatus(apiBaseUrl),
+      );
+    }
     if (!checkLoginPromise) {
+      checkLoginUrl = apiBaseUrl;
       checkLoginPromise = (async () => {
     try {
       // 确保拿到服务器配置。冷启动时第一次 getServerConfig 请求常因网络栈未就绪而失败，
@@ -78,12 +97,14 @@ const useAuthStore = create<AuthState>((set, get) => ({
 
       if (!serverConfig?.StorageType) {
         // 到这里说明配置确实拉取失败（网络不通/地址错误/接口异常）
-        lastConfigFailureAt = Date.now();
+        lastConfigFailure = { url: apiBaseUrl, at: Date.now() };
         Toast.show({ type: "error", text1: "请检查网络或者服务器地址是否可用" });
         return;
       }
-      // 配置拿到，清失败缓存
-      lastConfigFailureAt = 0;
+      // 配置拿到，清本地址的失败缓存（别家的失败记录留着）
+      if (lastConfigFailure?.url === apiBaseUrl) {
+        lastConfigFailure = null;
+      }
 
       const authToken = await AsyncStorage.getItem('authCookies');
       if (!authToken || authToken.trim() === '') {
@@ -122,6 +143,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
     }
       })().finally(() => {
         checkLoginPromise = null;
+        checkLoginUrl = null;
       });
     }
     return checkLoginPromise;
@@ -162,6 +184,13 @@ const useAuthStore = create<AuthState>((set, get) => ({
             throw new Error("UNAUTHORIZED");
           }
         } catch (error) {
+          // 代次已变（期间退出了、可能又手动登录成功）：这次迟到的失败
+          // 不许清标记、不许打回未登录，否则手动登录会被踢下线（第 25 轮；
+          // 成功路径早有代次校验，失败路径此前漏了）。
+          if (gen !== sessionGeneration) {
+            logger.warn("restoreSession auto-login failed after logout; ignoring stale result.", error);
+            return;
+          }
           // 自动登录失败：不自动弹登录框（先逛逛），手动入口在首页。
           logger.warn("restoreSession auto-login failed; login modal not auto-shown.", error);
           // 标记清除失败不能阻断状态更新：removeItem 一抛，后面的 set 不执行，

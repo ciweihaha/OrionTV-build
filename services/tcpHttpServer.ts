@@ -196,6 +196,12 @@ class TCPHttpServer {
           const remoteAddress = (socket as { remoteAddress?: string }).remoteAddress;
           
           let requestData = '';
+          // 同连接只处理一个请求（第 25 轮）：本服务是 Connection: close
+          // 的一次一答模型。请求一经派发/拒绝，后续 data（流水线第二
+          // 请求、尾随字节、客户端重发）一律忽略——旧实现会把残留的
+          // requestData 再解析一遍、handler 再触发一次，远程输入消息
+          // 重复落进输入框、配对失败计数翻倍。
+          let requestHandled = false;
           // 请求体上限按 UTF-8 字节算：requestData.length 是 UTF-16 码元数，
           // 中文正文会少算约 3 倍（与 m3u8.ts 的 R16、storage.ts 的 R42 同类问题）
           let requestByteLength = 0;
@@ -211,6 +217,7 @@ class TCPHttpServer {
             // （包括 TextEncoder 缺失、socket 异常）在 Hermes 里都会直接闪退。
             // 此前 TextEncoder 的三处调用都在内层 try 之外，GET / 配对页一打开就崩。
             try {
+              if (requestHandled) return;
               const chunk = typeof data === 'string'
                 ? data
                 : decoder.decode(data, { stream: true });
@@ -219,6 +226,7 @@ class TCPHttpServer {
               armIdleTimer();
               if (requestByteLength > MAX_REQUEST_BYTES) {
                 logger.error('[TCPHttpServer] Request too large, closing connection');
+                requestHandled = true;
                 clearIdleTimer();
                 this.safeEnd(socket);
                 requestData = '';
@@ -237,6 +245,7 @@ class TCPHttpServer {
                 const transferEncodingMatch = headerSection.match(/transfer-encoding:\s*([^\r\n]*)/i);
                 if (transferEncodingMatch && transferEncodingMatch[1].toLowerCase().includes('chunked')) {
                   logger.error('[TCPHttpServer] Chunked transfer encoding not supported, returning 501');
+                  requestHandled = true;
                   this.safeEnd(socket, this.formatHttpResponse({
                     statusCode: 501,
                     headers: { 'Content-Type': 'text/plain' },
@@ -254,6 +263,9 @@ class TCPHttpServer {
                   return; // 等下一个 data 事件把 body 补齐
                 }
 
+                // 请求已收全、即将派发：先置位，handler await 期间到达的
+                // 尾随数据不许再派发第二次
+                requestHandled = true;
                 try {
                   // 请求已收全：把解码器里残留的不完整序列刷出来（正常情况
                   // 下没有残留——body 字节数已对齐；有残留说明尾部截断，
@@ -289,6 +301,7 @@ class TCPHttpServer {
               }
             } catch (error) {
               logger.error('[TCPHttpServer] Unexpected error in data handler:', error);
+              requestHandled = true;
               clearIdleTimer();
               this.safeEnd(socket);
               requestData = '';
