@@ -10,6 +10,11 @@ const logger = Logger.withTag('UpdateStore');
 // 系统安装器会被重复拉起；这里挡一道（store 字段就不加了，UI 不需要读它）
 let installInFlight = false;
 
+// 检查序号：冷启动静默检查与手动检查可能并发，先发的慢请求后到时
+// 不能覆盖后发的结果（新版提示被旧结果清掉、旧失败打回已发现的更新），
+// 只有最新一次检查能写状态（第 26 轮）。
+let checkSeq = 0;
+
 interface UpdateState {
   // 状态
   updateAvailable: boolean;
@@ -60,13 +65,16 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
   // 检查更新
   checkForUpdate: async (silent = false) => {
+    const seq = ++checkSeq;
     try {
       set({ error: null, isLatestVersion: false });
 
       // 获取跳过的版本
       const skipVersion = await AsyncStorage.getItem(STORAGE_KEYS.SKIP_VERSION);
-      
+
       const versionInfo = await updateService.checkVersion(silent);
+      // 已有更新的检查在跑/完成：本次结果作废，别覆盖它
+      if (seq !== checkSeq) return;
       const isUpdateAvailable = updateService.isUpdateAvailable(versionInfo.version);
       
       // 如果有更新且不是要跳过的版本
@@ -110,8 +118,10 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         logger.warn('保存最后检查时间失败:', storageError);
       }
     } catch (error) {
+      // 旧检查的迟到失败不能清掉新检查已发现的更新
+      if (seq !== checkSeq) return;
       logger.warn('检查更新失败:', error);
-      set({ 
+      set({
         error: error instanceof Error ? error.message : '检查更新失败',
         updateAvailable: false,
         isLatestVersion: false,
@@ -238,9 +248,19 @@ export const initUpdateStore = async () => {
   try {
     const lastCheckTime = await AsyncStorage.getItem(STORAGE_KEYS.LAST_CHECK_TIME);
     const skipVersion = await AsyncStorage.getItem(STORAGE_KEYS.SKIP_VERSION);
-    
+
+    // 脏值按“从未检查过”处理（第 26 轮）：非数字 parseInt 得 NaN，
+    // _layout 的 Date.now() - NaN > 间隔恒 false，自动检查永不再触发；
+    // 未来时间（时钟回拨/数据损坏）同理会挡住自动检查直到那个时刻。
+    // 留 5 分钟时钟偏差，与磁盘缓存 ts 校验同口径。
+    const parsed = lastCheckTime ? parseInt(lastCheckTime, 10) : 0;
+    const saneLastCheckTime =
+      Number.isFinite(parsed) && parsed > 0 && parsed <= Date.now() + 5 * 60 * 1000
+        ? parsed
+        : 0;
+
     useUpdateStore.setState({
-      lastCheckTime: lastCheckTime ? parseInt(lastCheckTime, 10) : 0,
+      lastCheckTime: saneLastCheckTime,
       skipVersion: skipVersion || null,
     });
   } catch (error) {

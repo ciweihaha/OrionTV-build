@@ -830,6 +830,10 @@ export class SettingsManager {
       // 非有限数秒数一律回落默认，否则 .trim() 抛错整份设置被丢弃。
       if (typeof merged.m3uUrl !== "string") merged.m3uUrl = DEFAULT_M3U_URL;
       if (typeof merged.apiBaseUrl !== "string") merged.apiBaseUrl = DEFAULT_VOD_CONFIG_URL;
+      // 存量地址可能带首尾空格/换行（旧版本原样落盘，远程输入粘贴常见）：
+      // 读侧与写侧同口径 trim，否则升级后直播/服务器请求仍拼错（第 26 轮）
+      merged.m3uUrl = merged.m3uUrl.trim();
+      merged.apiBaseUrl = merged.apiBaseUrl.trim();
       for (const k of ["remoteInputEnabled", "autoSkipIntro", "nextEpisodeOverlayEnabled", "incognitoMode", "backgroundPlayback"] as const) {
         if (typeof merged[k] !== "boolean") merged[k] = defaultSettings[k] ?? false;
       }

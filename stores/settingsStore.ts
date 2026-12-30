@@ -166,10 +166,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const { apiBaseUrl, m3uUrl, remoteInputEnabled, videoSource, autoSkipIntro, introSkipSeconds, nextEpisodeOverlayEnabled, incognitoMode, backgroundPlayback } = get();
     const currentSettings = await SettingsManager.get()
     const currentApiBaseUrl = currentSettings.apiBaseUrl;
-    let processedApiBaseUrl = apiBaseUrl.trim();
-    if (processedApiBaseUrl.endsWith("/")) {
-      processedApiBaseUrl = processedApiBaseUrl.slice(0, -1);
-    }
+    // 远程输入/粘贴的地址常带首尾空格或换行，两个地址都先 trim；
+    // apiBaseUrl 的尾斜杠要全剥（原来只剥一个，"https://host///"
+    // 存成 "https://host//"，拼 /api/... 成三斜杠）。正则要求斜杠前
+    // 不是冒号/斜杠，避免把 "https://" 本身剥坏（第 26 轮）。
+    let processedApiBaseUrl = apiBaseUrl.trim().replace(/([^:/])\/+$/, "$1");
+    const processedM3uUrl = m3uUrl.trim();
 
     // 空地址就是“未配置”：别补成 "https://"，那是个非法地址，会让
     // fetchServerConfig 一直失败、登录判断也跟着错
@@ -189,7 +191,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
     await SettingsManager.save({
       apiBaseUrl: processedApiBaseUrl,
-      m3uUrl,
+      m3uUrl: processedM3uUrl,
       remoteInputEnabled,
       videoSource,
       autoSkipIntro,
@@ -223,12 +225,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (isVodConfigUrl(processedApiBaseUrl)) {
       api.setVodConfigMode(true);
       api.setBaseUrl("");
-      set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl });
+      set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl, m3uUrl: processedM3uUrl });
     } else {
       api.setVodConfigMode(false);
       api.setBaseUrl(processedApiBaseUrl);
       // Also update the URL in the state so the input field shows the processed URL
-      set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl });
+      set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl, m3uUrl: processedM3uUrl });
       await get().fetchServerConfig();
     }
   },
