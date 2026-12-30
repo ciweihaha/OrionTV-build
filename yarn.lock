@@ -1868,10 +1868,10 @@
   dependencies:
     idb "8.0.3"
 
-"@react-native-community/netinfo@^12.1.5":
-  version "12.1.5"
-  resolved "https://registry.npmjs.org/@react-native-community/netinfo/-/netinfo-12.1.5.tgz"
-  integrity sha512-qh6L+3q8NFS0qXOw4UB9+YCNjJm2qDJQQ6qGV8FdkZtxluGV+EQQQlkseXj7YoAwBpJXDI53SWv4wtAnjyEkMg==
+"@react-native-community/netinfo@^12.1.6":
+  version "12.1.6"
+  resolved "https://registry.npmjs.org/@react-native-community/netinfo/-/netinfo-12.1.6.tgz"
+  integrity sha512-inv2UEGcmsh5BrOLn0ZexFwJTSAQHomXSWfVcHg9r0W/cJjj5j6wBfsxioKUyk49q4YbZazS09KG8NJwZS5llg==
 
 "@react-native-tvos/config-tv@^0.1.7":
   version "0.1.7"
@@ -5861,10 +5861,10 @@ lru-cache@^5.1.1:
   dependencies:
     yallist "^3.0.2"
 
-lucide-react-native@^1.96.0:
-  version "1.96.0"
-  resolved "https://registry.npmjs.org/lucide-react-native/-/lucide-react-native-1.96.0.tgz"
-  integrity sha512-suYedcRK0kMiEdMdBZXC0xfMQu3Ewxjn+Q8Px9itlphgppkLIM5FIpOsCPMk6RZa9MUUlZ+aJ9jHUttqlUyGpQ==
+lucide-react-native@^1.97.0:
+  version "1.97.0"
+  resolved "https://registry.npmjs.org/lucide-react-native/-/lucide-react-native-1.97.0.tgz"
+  integrity sha512-kZMlDXl/3oQXwIGl/CTWEd8hujoUN1cOW3Mvlg5rgr5ox3jsId4k3K3FKyoKHwEXSWbrA9pAYghHDGVsjh0E1A==
 
 make-dir@^4.0.0:
   version "4.0.0"

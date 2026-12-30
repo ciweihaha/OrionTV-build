@@ -195,7 +195,12 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
     return null;
   };
 
-  if (loading) {
+  // 已有数据时后台刷新（loading）/刷新失败（error）不全屏顶掉旧卡片：
+  // 收藏页每次聚焦都刷新、搜索第二个词时旧结果还在屏上，全屏转圈/报错
+  // 会让列表先消失再回来（闪烁、焦点丢失）。只有无数据可看时才全屏
+  // 转圈/报错；有数据时刷新指示走 loadingMore 的底部转圈，失败保留旧
+  // 列表等下次刷新自愈。
+  if (loading && data.length === 0) {
     return (
       <View style={commonStyles.center}>
         <ActivityIndicator size="large" />
@@ -203,7 +208,7 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
     );
   }
 
-  if (error) {
+  if (error && data.length === 0) {
     return (
       <View style={commonStyles.center}>
         <ThemedText type="subtitle" style={{ padding: responsiveConfig.spacing }}>

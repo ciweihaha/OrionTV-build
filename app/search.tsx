@@ -195,12 +195,16 @@ export default function SearchScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastMessage, lastMessageAt, targetPage]);
 
-  // 组件卸载时清理防抖定时器，并取消进行中的搜索请求
+  // 组件卸载时清理防抖定时器，并取消进行中的搜索请求；
+  // 还在防抖窗口里的 handleSearch 调用也要 resolve，否则 await 它的
+  // 调用方永远等下去（与防抖顶掉时 resolve 上一次同一道理）
   useEffect(() => {
     return () => {
       if (searchDebounceTimer.current) {
         clearTimeout(searchDebounceTimer.current);
       }
+      pendingResolveRef.current?.();
+      pendingResolveRef.current = null;
       searchAbortController.current?.abort();
     };
   }, []);
@@ -327,7 +331,9 @@ export default function SearchScreen() {
         />
       )}
 
-      {loading ? (
+      {/* 有旧结果时不全屏转圈：旧卡片留着、只在底部转（下面 loadingMore），
+          搜第二个词不再白屏闪一下；只有首搜无结果时才全屏动画 */}
+      {loading && results.length === 0 ? (
         <VideoLoadingAnimation showProgressBar={false} />
       ) : error || results.length === 0 ? (
         <View style={[commonStyles.center, { flex: 1 }]}>

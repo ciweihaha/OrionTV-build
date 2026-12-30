@@ -63,6 +63,9 @@ export default function FavoritesScreen() {
         data={favorites}
         renderItem={renderItem}
         loading={loading}
+        // 已有收藏时聚焦刷新只在底部转圈，不全屏顶掉列表（CustomScrollView
+        // 有数据时忽略全屏 loading，这里补上刷新指示）
+        loadingMore={loading && favorites.length > 0}
         error={error}
         emptyMessage="暂无收藏"
       />
