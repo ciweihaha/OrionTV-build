@@ -174,6 +174,12 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
       if (item && item.id !== undefined && item.id !== null) {
         return item.source ? `${item.source}:${item.id}` : String(item.id);
       }
+      // 收藏条目没有 id/source，稳定身份在 item.key（favoritesStore 拼的
+      // `${source}+${id}`）：不用它就全回落下标 key，删掉靠前一条后后面
+      // 每张卡 key 整体前移、实例串卡（焦点/海报状态落到错的卡上）
+      if (item && typeof item.key === "string" && item.key) {
+        return item.key;
+      }
       return String(index);
     },
     []

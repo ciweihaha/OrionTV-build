@@ -4042,7 +4042,7 @@ expo-crypto@~58.0.9:
   resolved "https://registry.npmjs.org/expo-crypto/-/expo-crypto-58.0.9.tgz"
   integrity sha512-+3IFQfHZKpGBxdtKQuCGB24HfnL7ZPq1HAVTjlO5LXwu+cqt4dvgRIDrCs07HPMj+a+ZRQnVrKDbXoo1Yq+PxQ==
 
-expo-file-system@~58.0.15, expo-file-system@~58.0.18:
+expo-file-system@~58.0.18:
   version "58.0.18"
   resolved "https://registry.npmjs.org/expo-file-system/-/expo-file-system-58.0.18.tgz"
   integrity sha512-x8gMl8RBXXyJQQ1LYQj3QzIJEwwyKuu3FSzbUTeQRyk5qBjAZ8BfiDT2qJob45mPx5iBCPzCiQkmw4xeI3SR4Q==
@@ -4173,7 +4173,7 @@ expo-splash-screen@~58.0.16:
     "@expo/image-utils" "^0.12.7"
     xml2js "0.6.0"
 
-expo-status-bar@^58.0.6, expo-status-bar@~58.0.5:
+expo-status-bar@^58.0.6, expo-status-bar@~58.0.6:
   version "58.0.6"
   resolved "https://registry.npmjs.org/expo-status-bar/-/expo-status-bar-58.0.6.tgz"
   integrity sha512-gIIWZtPJlLmVBpsEfNxVZ+w0K0vahcVUxtqEt+JyaZ62hONFljnNVf4OCGUPu6dEaR+Tur9/EkkfYf+Gwynuag==

@@ -335,7 +335,7 @@ export default function SearchScreen() {
           搜第二个词不再白屏闪一下；只有首搜无结果时才全屏动画 */}
       {loading && results.length === 0 ? (
         <VideoLoadingAnimation showProgressBar={false} />
-      ) : error || results.length === 0 ? (
+      ) : results.length === 0 ? (
         <View style={[commonStyles.center, { flex: 1 }]}>
           {/* 搜索历史（V1.5）：无结果时展示，TV 遥控器打字成本高 */}
           {searchHistory.length > 0 && (
@@ -362,16 +362,25 @@ export default function SearchScreen() {
           {error && <ThemedText style={dynamicStyles.errorText}>{error}</ThemedText>}
         </View>
       ) : (
-        <CustomScrollView
-          data={results}
-          renderItem={renderItem}
-          // 有旧结果时不全屏转圈：旧卡片留着，只在底部转（loadingMore），
-          // 搜第二个词时不再白屏闪一下
-          loading={loading && results.length === 0}
-          loadingMore={loading && results.length > 0}
-          error={error}
-          emptyMessage="输入关键词开始搜索"
-        />
+        <>
+          {/* 第二词搜索失败时旧卡片保留（下面列表不卸），失败原因在列表
+              上方提示一行：原来 error 直接走整屏报错分支，旧结果全没了 */}
+          {error && (
+            <ThemedText style={[dynamicStyles.errorText, { marginBottom: spacing / 2 }]}>
+              {error}
+            </ThemedText>
+          )}
+          <CustomScrollView
+            data={results}
+            renderItem={renderItem}
+            // 有旧结果时不全屏转圈：旧卡片留着，只在底部转（loadingMore），
+            // 搜第二个词时不再白屏闪一下
+            loading={loading && results.length === 0}
+            loadingMore={loading && results.length > 0}
+            error={error}
+            emptyMessage="输入关键词开始搜索"
+          />
+        </>
       )}
       <RemoteControlModal />
     </>

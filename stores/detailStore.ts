@@ -111,6 +111,9 @@ const useDetailStore = create<DetailState>((set, get) => ({
       q,
       loading: true,
       searchResults: [],
+      // sources 与 searchResults 同步清空：只清后者时上一部视频的源列表
+      // 还留着，PlayerControls 按 source 查源名会串到新视频上
+      sources: [],
       detail: null,
       error: null,
       allSourcesLoaded: false,
