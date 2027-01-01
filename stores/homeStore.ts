@@ -641,7 +641,10 @@ const useHomeStore = create<HomeState>((set, get) => ({
             // 时若仍记 nextPg，缓存命中后 contentData 只有 40 条、aggPage 已
             // 是下一页，loadMore 会直接跳过被截掉的那部分。保持旧 aggPage，
             // 下次 loadMore 重取同一页，去重会滤掉已有的，截掉的补回来。
-            const mergedData = [...existingCache.data, ...newItems];
+            // 合并与屏上同口径按片名去重（第 29 轮）：原来原样拼接，agg
+            // 换页重叠的同名片进缓存，切分类再回来命中缓存出重复卡片、
+            // key 撞车；屏上追加分支有去重、豆瓣缓存分支也有，唯独这里漏了。
+            const mergedData = dedupeRowItemsByTitle([...existingCache.data, ...newItems]);
             const truncated = mergedData.length > MAX_ITEMS_PER_CACHE;
             dataCache.set(cacheKey, {
               ...existingCache,

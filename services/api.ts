@@ -258,13 +258,24 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 function sanitizeSearchResults(raw: unknown): SearchResult[] {
   if (!Array.isArray(raw)) return [];
   const out: SearchResult[] = [];
+  // 同 source+id 去重（第 29 轮）：搜索页 FlatList key 是 `${source}:${id}`，
+  // 服务端扇出重复返回同一条时重复卡片撞 key、实例串卡；只留第一条。
+  const seenSourceId = new Set<string>();
   for (const item of raw) {
     if (out.length >= MAX_SEARCH_RESULTS) break;
     if (!isRecord(item)) continue;
     const title = asString(item.title).trim();
-    const id = typeof item.id === "number" ? item.id : Number(item.id);
+    // id 只认有限数字或非空数字串：null/""/true 经 Number() 变 0/0/1，
+    // 原来会被当有效 id 放行，点进去按 id=0 查详情必失败（第 29 轮）
+    const id =
+      typeof item.id === "number" ? item.id
+      : typeof item.id === "string" && item.id.trim() ? Number(item.id)
+      : NaN;
     // 无标题或 id 不是有限数字的条目渲染/跳转都用不了，直接丢弃
     if (!title || !Number.isFinite(id)) continue;
+    const sourceKey = `${asString(item.source)}\n${id}`;
+    if (seenSourceId.has(sourceKey)) continue;
+    seenSourceId.add(sourceKey);
     const episodes = Array.isArray(item.episodes)
       ? item.episodes
           .filter((e): e is string => typeof e === "string" && e.trim().length > 0)
@@ -311,13 +322,21 @@ function sanitizeResources(raw: unknown): ApiSite[] {
 function sanitizeAggItems(raw: unknown): AggVideoItem[] {
   if (!Array.isArray(raw)) return [];
   const out: AggVideoItem[] = [];
+  // 空 vod_id/空 vod_name 丢弃、同 vod_id 只留第一条（第 29 轮）：
+  // 首页 FlatList key 是 `agg:${vod_id}`，空 id/同 id 条目撞 key 串卡，
+  // 无片名条目本来也会被首页去重丢掉，在边界先清掉口径一致。
+  const seenIds = new Set<string>();
   for (const item of raw) {
     if (out.length >= MAX_LIST_ITEMS) break;
     if (!isRecord(item)) continue;
+    const vodId = asString(item.vod_id).trim();
+    const vodName = asString(item.vod_name).trim();
+    if (!vodId || !vodName || seenIds.has(vodId)) continue;
+    seenIds.add(vodId);
     out.push({
       ...(item as unknown as AggVideoItem),
-      vod_id: asString(item.vod_id),
-      vod_name: asString(item.vod_name),
+      vod_id: vodId,
+      vod_name: vodName,
       vod_pic: asString(item.vod_pic),
       ...(item.vod_year !== undefined ? { vod_year: asString(item.vod_year) } : {}),
       ...(item.vod_area !== undefined ? { vod_area: asString(item.vod_area) } : {}),

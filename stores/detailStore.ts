@@ -243,11 +243,14 @@ const useDetailStore = create<DetailState>((set, get) => ({
               logger.info(`[SUCCESS] FALLBACK search found results, proceeding with ${filteredResults[0].source_name}`);
               await processAndSetResults(filteredResults, false);
               if (!signal.aborted) set({ loading: false });
-            } else {
+            } else if (!signal.aborted) {
+              // 已取消（换详情/离开页面）不写 error：回落在飞时新 init
+              // 已成功，旧回落迟到空结果无守卫 set error 会把新详情
+              // 盖成报错屏（第 29 轮；回落成功/抛错分支早有此守卫）
               logger.error(`[ERROR] FALLBACK search found no matching results for "${q}"`);
-              set({ 
+              set({
                 error: `未找到 "${q}" 的播放源，请检查标题或稍后重试`,
-                loading: false 
+                loading: false
               });
             }
           } catch (fallbackError) {
@@ -305,11 +308,14 @@ const useDetailStore = create<DetailState>((set, get) => ({
           logger.info(`[PERF] Enabled resources: ${enabledResources.length}/${allResources.length}`);
           
           if (enabledResources.length === 0) {
-            logger.error(`[ERROR] No enabled resources available for search`);
-            set({ 
-              error: "没有可用的视频源，请检查设置或联系管理员",
-              loading: false 
-            });
+            // 同第 29 轮回落空结果守卫：已取消时不写新 init 的 error
+            if (!signal.aborted) {
+              logger.error(`[ERROR] No enabled resources available for search`);
+              set({
+                error: "没有可用的视频源，请检查设置或联系管理员",
+                loading: false
+              });
+            }
             return;
           }
 
@@ -435,7 +441,8 @@ const useDetailStore = create<DetailState>((set, get) => ({
     } catch (e) {
       // 取消识别与内层一致：Expo 原生 fetch 的取消错误 name 是 `Error`
       // （message 含 canceled），只认 AbortError 会漏判，把取消写成“搜索失败”。
-      if (!isCancelError(e)) {
+      // 已被新 init 取代（signal.aborted）时同样不写 error（第 29 轮）。
+      if (!signal.aborted && !isCancelError(e)) {
         logger.error(`[ERROR] DetailStore.init caught unexpected error:`, e);
         const errorMessage = e instanceof Error ? e.message : "获取数据失败";
         set({ error: `搜索失败：${errorMessage}` });

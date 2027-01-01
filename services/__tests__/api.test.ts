@@ -349,7 +349,7 @@ describe("API.getAggCategory 重试语义（第 29 轮）", () => {
     fetchMock
       .mockResolvedValueOnce(makeResponse(500, {}))
       .mockResolvedValueOnce(makeResponse(500, {}))
-      .mockResolvedValueOnce(makeResponse(200, { code: 1, list: [{ id: "1" }] }));
+      .mockResolvedValueOnce(makeResponse(200, { code: 1, list: [{ vod_id: "1", vod_name: "影片" }] }));
     const res = await api.getAggCategory(1, 1);
     expect(res.code).toBe(1);
     expect(res.list).toHaveLength(1);
@@ -363,7 +363,7 @@ describe("API.getAggCategory 重试语义（第 29 轮）", () => {
     timeoutErr.name = "AbortError";
     fetchMock
       .mockRejectedValueOnce(timeoutErr)
-      .mockResolvedValueOnce(makeResponse(200, { code: 1, list: [{ id: "1" }] }));
+      .mockResolvedValueOnce(makeResponse(200, { code: 1, list: [{ vod_id: "1", vod_name: "影片" }] }));
     const res = await api.getAggCategory(1, 1);
     expect(res.code).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
