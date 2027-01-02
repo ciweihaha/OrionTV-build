@@ -132,27 +132,34 @@ function mergeSameNameChannels(channels: Channel[]): Channel[] {
 }
 
 
-const asString = (v: unknown, fallback: string): string =>
-  typeof v === 'string' && v ? v : fallback;
-
 /** 旧版磁盘缓存没有 tvgId/urls 字段：读出后补默认值，避免上层读到 undefined。
  *  第 7 轮：字段类型脏（name 是数字、urls 是字符串等）也逐项回落——
  *  原来只判 nullish，数字台名会让上层 toLowerCase 直接崩。 */
 export function normalizeChannel(ch: Partial<Channel> & { url: string }): Channel {
-  const url = ch.url;
+  // 与 parseM3U 同口径 trim（第 30 轮）：网络解析的行/台名都 trim 过，
+  // 缓存里带首尾空白的 url 与收藏/上次频道/新列表的同址比对不上，
+  // 台名带空白也躲过同名合并。id 恒等于 url（parseM3U 的不变量）：
+  // 缓存保留任意旧 id 时，刷新后新列表 id=url，当前频道按 id 定位
+  // 找不到、FlatList key 也与新列表不一致；脏缓存同 id 多台更直接撞 key。
+  const url = ch.url.trim();
   const rawUrls: unknown[] = Array.isArray(ch.urls) ? ch.urls : [];
   const urls: string[] = [];
   for (const u of [url, ...rawUrls]) {
-    if (typeof u === 'string' && u && !urls.includes(u)) urls.push(u);
+    if (typeof u === 'string') {
+      const trimmed = u.trim();
+      if (trimmed && !urls.includes(trimmed)) urls.push(trimmed);
+    }
     if (urls.length >= MAX_CHANNEL_URLS) break;
   }
+  const name = typeof ch.name === 'string' ? ch.name.trim() : '';
+  const group = typeof ch.group === 'string' ? ch.group.trim() : '';
   return {
-    id: asString(ch.id, url),
-    name: asString(ch.name, 'Unknown'),
+    id: url,
+    name: name || 'Unknown',
     url,
-    logo: typeof ch.logo === 'string' ? ch.logo : '',
-    group: asString(ch.group, 'Default'),
-    tvgId: typeof ch.tvgId === 'string' ? ch.tvgId : '',
+    logo: typeof ch.logo === 'string' ? ch.logo.trim() : '',
+    group: group || 'Default',
+    tvgId: typeof ch.tvgId === 'string' ? ch.tvgId.trim() : '',
     urls,
   };
 }
@@ -162,14 +169,21 @@ export function normalizeChannel(ch: Partial<Channel> & { url: string }): Channe
 export function sanitizeCachedChannels(raw: unknown): Channel[] {
   if (!Array.isArray(raw)) return [];
   const channels: Channel[] = [];
+  // 与 parseM3U 同口径去重/合并（第 30 轮）：原来缓存路径原样保留
+  // 同 url 重复台与同名多条（网络路径只留第一条/合并多线路），脏或
+  // 旧版缓存会出重复卡、FlatList key（item.id=url）撞车，数字换台与
+  // 收藏比对也跟着错乱。先按 url 去重，再同名合并 urls。
+  const seenUrls = new Set<string>();
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const ch = item as Partial<Channel>;
-    if (typeof ch.url !== 'string' || !ch.url) continue;
-    channels.push(normalizeChannel({ ...ch, url: ch.url }));
-    if (channels.length >= MAX_CHANNELS) break;
+    if (typeof ch.url !== 'string' || !ch.url.trim()) continue;
+    const normalized = normalizeChannel({ ...ch, url: ch.url });
+    if (seenUrls.has(normalized.url)) continue;
+    seenUrls.add(normalized.url);
+    channels.push(normalized);
   }
-  return channels;
+  return mergeSameNameChannels(channels);
 }
 
 // M3U 拉取超时（毫秒）

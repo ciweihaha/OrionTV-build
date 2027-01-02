@@ -2,7 +2,7 @@
   "name": "OrionTV",
   "private": true,
   "main": "expo-router/entry",
-  "version": "1.7.44",
+  "version": "1.7.45",
   "license": "MIT",
   "scripts": {
     "start": "EXPO_TV=1 expo start",
@@ -86,7 +86,7 @@
     "expo-splash-screen": "~58.0.16",
     "expo-status-bar": "~58.0.6",
     "expo-video": "~58.0.14",
-    "lucide-react-native": "^1.97.0",
+    "lucide-react-native": "^1.98.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-native": "npm:react-native-tvos@~0.88.1-0",

@@ -498,9 +498,14 @@ function sanitizeSearchHistory(value: unknown): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of value) {
-    if (typeof item !== "string" || !item.trim() || seen.has(item)) continue;
-    seen.add(item);
-    out.push(item);
+    if (typeof item !== "string") continue;
+    // trim 后再去重/入表（第 30 轮）：add 写侧已 trim，读侧原来原样
+    // 保留，服务端/旧数据里的 " 庆余年 " 与 "庆余年" 会成两个历史
+    // chip，点带空白的那个还会按带空白的词去搜。
+    const term = item.trim();
+    if (!term || seen.has(term)) continue;
+    seen.add(term);
+    out.push(term);
     if (out.length >= MAX_SEARCH_HISTORY) break;
   }
   return out;
@@ -691,10 +696,11 @@ export class LiveChannelPrefsManager {
       const data = await AsyncStorage.getItem(STORAGE_KEYS.LIVE_LAST_CHANNEL);
       if (!data) return null;
       const parsed = JSON.parse(data) as LiveLastChannel;
-      if (!parsed || typeof parsed.url !== "string" || !parsed.url) return null;
+      if (!parsed || typeof parsed.url !== "string" || !parsed.url.trim()) return null;
       // 旧域名迁移：存量上次频道地址可能是旧域名，读出时改写（同设置）
-      parsed.url = migrateLegacyDomainUrl(parsed.url);
-      if (typeof parsed.name !== "string") parsed.name = "";
+      // trim 与频道列表同口径：带空白的地址与列表 url 比对不上，恢复失败
+      parsed.url = migrateLegacyDomainUrl(parsed.url.trim());
+      parsed.name = typeof parsed.name === "string" ? parsed.name.trim() : "";
       return parsed;
     } catch (error) {
       logger.info("Failed to get last live channel:", error);
@@ -720,13 +726,23 @@ export class LiveChannelPrefsManager {
       // （调用方 .some/.map 直接崩）、条数也不封顶（写侧上限 100，
       // 脏/旧数据可远超）。非数组按无收藏，过滤无 url 条目，截到 100。
       if (!Array.isArray(parsed)) return [];
-      const favs = parsed
-        .filter((fav) => fav && typeof fav.url === "string")
-        .slice(0, 100);
-      // 旧域名迁移：收藏频道地址读出时改写，与新 m3u 里的地址对齐，
-      // 否则收藏行高亮/取消收藏按 url 比对会对不上（同设置迁移）。
-      for (const fav of favs) {
-        fav.url = migrateLegacyDomainUrl(fav.url);
+      // 空/纯空白 url 丢弃、trim、迁移后按 url 去重、name 类型脏回落
+      // 空串，封顶在去重之后（第 30 轮）：原来只判 typeof string，
+      // 空 url 与重复条目原样保留、还先 slice 占满 100 名额把真收藏
+      // 挤掉；新旧域名两条迁移后变同一 url 也重复，取消收藏只删
+      // 第一条、星标还在。旧域名迁移与新 m3u 地址对齐（同设置迁移）。
+      const seenUrls = new Set<string>();
+      const favs: LiveLastChannel[] = [];
+      for (const fav of parsed) {
+        if (!fav || typeof fav.url !== "string" || !fav.url.trim()) continue;
+        const url = migrateLegacyDomainUrl(fav.url.trim());
+        if (seenUrls.has(url)) continue;
+        seenUrls.add(url);
+        favs.push({
+          url,
+          name: typeof fav.name === "string" ? fav.name.trim() : "",
+        });
+        if (favs.length >= 100) break;
       }
       return favs;
     } catch (error) {
